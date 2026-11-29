@@ -1,0 +1,29 @@
+name: Release
+
+# When VERSION holds a version that hasn't been released yet, tag this commit as vX.Y.Z
+# and publish a GitHub release with that version's CHANGELOG notes. Netlify deploys main on its own.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Publish release if VERSION is new
+        run: |
+          V=$(tr -d '[:space:]' < VERSION)
+          if gh release view "v$V" >/dev/null 2>&1; then
+            echo "v$V already released."
+            exit 0
+          fi
+          awk -v v="$V" 'index($0, "## [" v "]")==1 {f=1; next} /^## \[/ {if (f) exit} f && !/^\[[0-9]/' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then echo "Add a '## [$V]' section to CHANGELOG.md first."; exit 1; fi
+          gh release create "v$V" --target "$GITHUB_SHA" --title "Mind Pantry v$V" --notes-file notes.md --latest
