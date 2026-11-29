@@ -14,3 +14,9 @@ title, tags and a summary, and it stays searchable forever. Built as a Home Scre
 - `CLAUDE_MODEL` (optional): defaults to `claude-haiku-5-5`.
 
 Versions are tracked in `VERSION` and `CHANGELOG.md`.
+
+## Deploying
+
+Netlify builds `main` automatically on every push. The repo is public because Netlify's free plan only builds
+private repos for the account owner's own commits. Nothing secret lives in the code: the API key and passcode
+are Netlify environment variables, and all notes stay on the phone.
