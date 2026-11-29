@@ -6,6 +6,18 @@ older deploy). New features bump the middle number; fixes bump the last.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-28
+
+### Added
+- "Dump it" from other apps: an iPhone Shortcut that shows up in the Share menu (Facebook, Instagram, Safari,
+  Photos and more) and works with "Hey Siri, Dump it" for dictated ideas. It sends links, text and photos to a
+  private, passcode-protected holding spot.
+- The app picks up anything waiting every time it opens or comes back to the screen, saves it on the phone,
+  sorts it, deletes it from the holding spot, and shows "N things came in from Dump it".
+- Settings > "Dump it" Shortcut > Set up: a step-by-step guide to build the Shortcut, with copy buttons for the
+  address and header, plus how to share it to another iPhone.
+- Things left in the holding spot are cleared automatically after 30 days.
+
 ## [0.2.4] - 2026-11-28
 
 ### Changed (polish pass across the whole app)

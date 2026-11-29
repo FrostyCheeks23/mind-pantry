@@ -2,5 +2,8 @@
   "name": "mind-pantry",
   "private": true,
   "type": "module",
-  "description": "Dump anything in. It gets sorted onto shelves and stays findable forever."
+  "description": "Dump anything in. It gets sorted onto shelves and stays findable forever.",
+  "dependencies": {
+    "@netlify/blobs": "^11.1.12"
+  }
 }

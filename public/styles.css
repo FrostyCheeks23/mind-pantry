@@ -291,3 +291,16 @@ details.more summary::-webkit-details-marker { display: none; }
 .voice-sheet h2 { text-align: center; margin: 4px 0 0; }
 .voice-sheet .tip { text-align: center; margin: 8px 0 0; color: var(--muted); font-size: 15px; }
 #view > .row:first-child { min-height: 44px; }
+
+/* v0.3.0: Dump it guide */
+.guide { padding: 6px 16px; }
+.step { display: flex; gap: 14px; padding: 16px 0; border-bottom: 1px solid var(--line); }
+.step:last-child { border-bottom: 0; }
+.step .num { flex: none; width: 30px; height: 30px; border-radius: 15px; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; font-weight: 700; font-size: 15px; }
+.step .st { font-weight: 700; margin: 3px 0 4px; }
+.step p { margin: 6px 0; color: var(--ink); font-size: 15px; line-height: 1.5; }
+.step ul { margin: 6px 0; padding-left: 18px; font-size: 15px; line-height: 1.7; }
+.step code, .codebox code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 14px; background: var(--card-2); padding: 1px 6px; border-radius: 6px; }
+.codebox { display: flex; align-items: center; gap: 10px; background: var(--card-2); border-radius: 12px; padding: 10px 12px; margin: 8px 0; }
+.codebox code { background: none; padding: 0; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.copy { flex: none; border: 0; border-radius: 10px; background: var(--accent); color: var(--accent-ink); font-weight: 700; font-size: 14px; padding: 7px 12px; }

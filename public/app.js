@@ -1,6 +1,6 @@
 import { db } from "./db.js";
 
-const VERSION = "0.2.4";
+const VERSION = "0.3.0";
 
 // ---------- Small helpers ----------
 
@@ -266,10 +266,10 @@ function kindOf(file) {
 
 // ---------- Creating and sorting items ----------
 
-async function createItem({ kind, note = "", url = "", file = null }) {
+async function createItem({ kind, note = "", url = "", file = null, created = 0, source = "" }) {
   const id = (crypto.randomUUID && crypto.randomUUID()) || String(Date.now()) + Math.random().toString(16).slice(2);
   const item = {
-    id, created: Date.now(), updated: Date.now(), kind, note, url, sourceUrl: url,
+    id, created: created || Date.now(), updated: Date.now(), kind, note, url, sourceUrl: url, source,
     status: "pending", attempts: 0, title: "", shelf: "", tags: [], summary: "", extracted: "", todos: [],
   };
   if (file) {
@@ -425,6 +425,7 @@ function renderLock() {
           items.forEach((i) => { if (i.authError) { i.authError = false; i.attempts = 0; i.status = "pending"; } });
           location.hash = profile.setupDone ? "#/" : "#/setup";
           route();
+          pullInbox();
           processQueue();
           return;
         }
@@ -1299,6 +1300,102 @@ async function skipSetup() {
   route();
 }
 
+// ----- "Dump it" Shortcut: pick up things shared from other apps -----
+
+let pulling = false;
+
+async function pullInbox() {
+  if (pulling || !getKey() || !navigator.onLine) return;
+  pulling = true;
+  let n = 0;
+  try {
+    const headers = { "x-pantry-key": getKey() };
+    const res = await fetch("/api/inbox", { headers });
+    if (!res.ok) return;
+    const { items: waiting = [] } = await res.json();
+    for (const it of waiting) {
+      try {
+        let made = 0;
+        for (const f of it.files || []) {
+          const r = await fetch(`/api/inbox?file=${encodeURIComponent(f.key)}`, { headers });
+          if (!r.ok) continue;
+          const blob = await r.blob();
+          const file = new File([blob], f.name || "shared", { type: f.type || blob.type || "" });
+          await createItem({ kind: kindOf(file), note: it.text || "", url: it.url || "", file, created: it.created, source: "shortcut" });
+          made++;
+        }
+        if (!made && (it.text || it.url)) {
+          const t = it.text || "";
+          const url = it.url || (t.match(URL_RE) || [""])[0];
+          const onlyLink = url && t.replace(url, "").trim().length < 3;
+          await createItem({ kind: onlyLink ? "link" : "note", note: onlyLink ? "" : t, url, created: it.created, source: "shortcut" });
+          made++;
+        }
+        await fetch(`/api/inbox?id=${encodeURIComponent(it.id)}`, { method: "DELETE", headers });
+        n += made;
+      } catch {}
+    }
+  } catch {
+  } finally {
+    pulling = false;
+  }
+  if (n) {
+    items.sort((a, b) => b.created - a.created);
+    toast(`${n} ${n === 1 ? "thing" : "things"} came in from Dump it`);
+    refreshLive();
+    processQueue();
+  }
+}
+
+function renderShortcutGuide() {
+  setTab("settings");
+  liveRefresher = null;
+  const endpoint = `${location.origin}/api/inbox`;
+  const copy = (value, label) => h("button", { class: "copy", onclick: async () => {
+    try { await navigator.clipboard.writeText(value); toast(`${label} copied`); } catch { toast("Press and hold to copy"); }
+  } }, "Copy");
+  const step = (n, title, ...body) => h("div", { class: "step" },
+    h("div", { class: "num" }, String(n)),
+    h("div", { class: "grow" }, h("div", { class: "st" }, title), ...body.map((b) => (typeof b === "string" ? h("p", {}, b) : b))));
+  const code = (value, label) => h("div", { class: "codebox" }, h("code", {}, value), copy(value, label));
+
+  view().replaceChildren(
+    h("button", { class: "back", onclick: () => (location.hash = "#/settings") }, "‹ Settings"),
+    h("h1", {}, "Dump it from anywhere"),
+    h("p", { class: "sub" }, "Build this once in the Shortcuts app on any iPhone. After that, “Dump it” shows up when you tap Share in Facebook, Instagram, Safari, Photos and more. You can also say “Hey Siri, Dump it.”"),
+    h("div", { class: "card guide" },
+      step(1, "Make a new shortcut",
+        "Open the Shortcuts app and tap ＋. Tap the name at the top, choose Rename, and call it Dump it."),
+      step(2, "Let it show up when you tap Share",
+        "Tap the ⓘ button at the bottom and turn on Show in Share Sheet. Tap Done.",
+        "At the top you'll now see “Receive Any input from Share Sheet”. Tap “Continue” next to “If there's no input” and pick Ask For, then Text. That's what lets you dictate an idea to Siri."),
+      step(3, "Add your passcode",
+        "Tap Search Actions, add Text, and type the Mind Pantry passcode into it."),
+      step(4, "Pick out links and photos",
+        "Add Get URLs from Input. Then add Get Images from Input. If either one doesn't say Shortcut Input, tap the blue word and choose Shortcut Input."),
+      step(5, "Send it to the pantry",
+        "Add Get Contents of URL and paste this address:",
+        code(endpoint, "Address"),
+        "Tap the arrow to show more. Set Method to POST.",
+        "Under Headers, tap Add new header. Key:",
+        code("x-pantry-key", "Header"),
+        "For the value, tap it and choose the Text variable (your passcode) from the bar above the keyboard.",
+        "Set Request Body to Form and add three fields:",
+        h("ul", {},
+          h("li", {}, h("b", {}, "Text"), " named ", h("code", {}, "text"), ", value Shortcut Input"),
+          h("li", {}, h("b", {}, "Text"), " named ", h("code", {}, "url"), ", value URLs"),
+          h("li", {}, h("b", {}, "File"), " named ", h("code", {}, "file"), ", value Images"))),
+      step(6, "Show the check mark",
+        "Add Show Notification and set it to Contents of URL. Tap Done. That's it!"),
+      step(7, "Try it",
+        "In Safari, open any page, tap Share, then Dump it. You should see “In the pantry ✓”. Open Mind Pantry and it shows up a moment later.")
+    ),
+    h("div", { class: "banner", style: "margin-top:16px" },
+      h("b", {}, "Sharing it to someone else"),
+      "In Shortcuts, press and hold Dump it, tap Share, then Copy iCloud Link and text it to them. They tap the link, then Add Shortcut. Anything sent while testing lands on whichever phone opens Mind Pantry next.")
+  );
+}
+
 // ----- Settings, backup and restore -----
 
 async function exportBackup() {
@@ -1390,6 +1487,12 @@ async function renderSettings() {
         h("div", { class: "grow" }, h("div", {}, "Protected storage"), persisted))
     ),
     restoreInput,
+    h("div", { class: "label" }, "Dump it from other apps"),
+    h("div", { class: "card" },
+      h("div", { class: "set-row" },
+        h("div", { class: "grow" }, h("div", {}, "“Dump it” Shortcut"), h("div", { class: "v" }, "Save from the Share button in any app, or with Siri")),
+        h("button", { onclick: () => (location.hash = "#/shortcut") }, "Set up"))
+    ),
     h("div", { class: "label" }, "Make it yours"),
     h("div", { class: "card" },
       h("div", { class: "set-row" },
@@ -1450,6 +1553,7 @@ function route() {
   if (page === "shelf") return renderShelf(decodeURIComponent(arg || "*"));
   if (page === "item") return renderItem(arg);
   if (page === "settings") return renderSettings();
+  if (page === "shortcut") return renderShortcutGuide();
   return renderDump();
 }
 
@@ -1461,9 +1565,10 @@ async function start() {
   lessons = (await db.getMeta("lessons")) || [];
   items = await db.allItems();
   window.addEventListener("hashchange", route);
-  window.addEventListener("online", processQueue);
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") processQueue(); });
+  window.addEventListener("online", () => { pullInbox(); processQueue(); });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { pullInbox(); processQueue(); } });
   route();
+  pullInbox();
   processQueue();
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
