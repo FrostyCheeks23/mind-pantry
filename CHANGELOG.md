@@ -6,6 +6,24 @@ older deploy). New features bump the middle number; fixes bump the last.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-28
+
+"Make it yours"
+
+### Added
+- Guided setup: asks her name (Kara by default), what she usually saves (tap-to-pick plus her own words),
+  then Claude designs her shelves with a note for each and sections where they help. Rename or drop any before
+  accepting. Existing items get re-filed into the new shelves automatically.
+- Sections inside shelves (Recipes > Christmas Baking, Grandkids > Gift Ideas). Shelf pages show section
+  "drawers" with counts to filter by.
+- Sorting reads each shelf's note in her words, files into sections, and learns from her: every time she moves
+  something, it remembers and does the same next time.
+- Automatic tidy-ups: every dozen or so new things (at most every two days) Claude quietly makes sections and
+  moves misfiled things, then shows a "✨ I tidied your pantry" card with Undo. Also "Tidy up now" in Settings.
+- Shelf editor: name, emoji, lid color, note, sections, pin to top, delete (its things get re-sorted).
+- Greeting uses her name. Settings: change name, redo setup, tidy now, forget what it learned.
+- Backups now include her shelves' notes and sections, her profile and what it learned.
+
 ## [0.1.1] - 2026-11-28
 
 ### Fixed

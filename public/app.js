@@ -1,6 +1,6 @@
 import { db } from "./db.js";
 
-const VERSION = "0.1.1";
+const VERSION = "0.2.0";
 
 // ---------- Small helpers ----------
 
@@ -76,7 +76,7 @@ function hostOf(url) {
 const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
 const standalone = window.navigator.standalone === true || window.matchMedia("(display-mode: standalone)").matches;
 
-// ---------- Shelves ----------
+// ---------- Shelves, sections, her profile and what she's taught it ----------
 
 const DEFAULT_SHELVES = [
   ["Ideas", "💡"], ["Recipes", "🍲"], ["Gifts", "🎁"], ["Home", "🏡"], ["Family", "👨‍👩‍👧"],
@@ -85,34 +85,79 @@ const DEFAULT_SHELVES = [
 ];
 const LIDS = ["#D9673E", "#8FA98A", "#F2B544", "#7C93B8", "#C98BB0", "#B5835A", "#6FAFA7", "#E08E79"];
 
-let shelves = [];
+let shelves = [];   // [{ name, emoji, color, note, sections: [{ name }], pinned }]
 let items = [];
+let profile = {};   // { name, about, setupDone }
+let lessons = [];   // [{ t, from, to, at }]
 
+function normShelf(s) {
+  return {
+    name: s.name, emoji: s.emoji || "🫙", color: s.color || "", note: s.note || "",
+    sections: Array.isArray(s.sections) ? s.sections.map((x) => (typeof x === "string" ? { name: x } : x)).filter((x) => x && x.name) : [],
+    pinned: !!s.pinned,
+  };
+}
 function lidFor(name) {
+  const sh = getShelf(name);
+  if (sh && sh.color) return sh.color;
   let h = 0;
   for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   return LIDS[h % LIDS.length];
 }
-function shelfEmoji(name) {
-  return shelves.find((s) => s.name.toLowerCase() === (name || "").toLowerCase())?.emoji || "🫙";
+function getShelf(name) {
+  return shelves.find((s) => s.name.toLowerCase() === (name || "").toLowerCase()) || null;
+}
+function shelfEmoji(name) { return getShelf(name)?.emoji || "🫙"; }
+function shelfLabel(item) {
+  return `${shelfEmoji(item.shelf)} ${item.shelf}${item.section ? " › " + item.section : ""}`;
 }
 async function saveShelves() { await db.setMeta("shelves", shelves); }
-async function ensureShelf(name, emoji) {
+async function ensureShelf(name, emoji, note) {
   const clean = (name || "").trim().replace(/\s+/g, " ").slice(0, 40);
   if (!clean) return "Ideas";
-  const found = shelves.find((s) => s.name.toLowerCase() === clean.toLowerCase());
+  const found = getShelf(clean);
   if (found) return found.name;
-  shelves.push({ name: clean, emoji: (emoji || "🫙").trim().slice(0, 4) });
+  shelves.push(normShelf({ name: clean, emoji: (emoji || "🫙").trim().slice(0, 4), note: note || "" }));
   await saveShelves();
   return clean;
 }
+/** Returns the section's real name inside the shelf, creating it if needed. Empty means "no section". */
+async function ensureSection(shelfName, section) {
+  const sh = getShelf(shelfName);
+  const clean = (section || "").trim().replace(/\s+/g, " ").slice(0, 40);
+  if (!sh || !clean) return "";
+  const found = sh.sections.find((x) => x.name.toLowerCase() === clean.toLowerCase());
+  if (found) return found.name;
+  sh.sections.push({ name: clean });
+  await saveShelves();
+  return clean;
+}
+function shelvesForAI(withCounts = false) {
+  const counts = {};
+  if (withCounts) for (const i of items) if (i.status === "done") counts[i.shelf] = (counts[i.shelf] || 0) + 1;
+  return shelves.map((s) => ({
+    name: s.name, note: s.note || "", sections: s.sections.map((x) => x.name),
+    ...(withCounts ? { count: counts[s.name] || 0 } : {}),
+  }));
+}
+async function saveProfile() { await db.setMeta("profile", profile); }
+async function addLesson(item, from, to) {
+  if (from === to) return;
+  lessons.push({ t: item.title || (item.note || "").slice(0, 60), from, to, at: Date.now() });
+  lessons = lessons.slice(-40);
+  await db.setMeta("lessons", lessons);
+}
+function lessonLines() {
+  return lessons.slice(-15).map((l) => `"${l.t}" was moved from ${l.from || "no shelf"} to ${l.to}`);
+}
+const placeLabel = (shelf, section) => (shelf ? shelf + (section ? " > " + section : "") : "");
 
 // ---------- Passcode and the AI call ----------
 
 const getKey = () => localStorage.getItem("mp_key") || "";
 
-async function api(body) {
-  const res = await fetch("/api/sort", {
+async function api(body, path = "/api/sort") {
+  const res = await fetch(path, {
     method: "POST",
     headers: { "content-type": "application/json", "x-pantry-key": getKey() },
     body: JSON.stringify(body),
@@ -229,6 +274,7 @@ async function processQueue() {
   } finally {
     sorting = false;
   }
+  maybeAutoTidy();
 }
 
 async function sortItem(item) {
@@ -237,7 +283,9 @@ async function sortItem(item) {
     text: item.note || "",
     url: item.url || "",
     fileName: item.fileName || "",
-    shelves: shelves.map((s) => s.name),
+    shelves: shelvesForAI(),
+    profile: { about: profile.about || "" },
+    lessons: lessonLines(),
     today: new Date().toISOString().slice(0, 10),
   };
   try {
@@ -263,6 +311,7 @@ async function sortItem(item) {
     const r = res.data.result;
     item.title = (r.title || "").trim();
     item.shelf = await ensureShelf(r.shelf, r.new_shelf_emoji);
+    item.section = await ensureSection(item.shelf, r.section);
     item.tags = Array.isArray(r.tags) ? r.tags.map((t) => String(t).toLowerCase().trim()).filter(Boolean).slice(0, 8) : [];
     item.summary = (r.summary || "").trim();
     item.extracted = (r.extracted_text || "").trim();
@@ -303,7 +352,7 @@ function itemRow(item) {
   const title = item.title || (item.note || item.fileName || item.url || "Something you dumped").slice(0, 80);
   const sub = item.summary || item.note || item.link?.description || "";
   let pill;
-  if (item.status === "done") pill = h("span", { class: "pill shelf" }, `${shelfEmoji(item.shelf)} ${item.shelf}`);
+  if (item.status === "done") pill = h("span", { class: "pill shelf" }, shelfLabel(item));
   else if (item.status === "pending") pill = h("span", { class: "pill busy dots" }, "Sorting");
   else pill = h("span", { class: "pill err" }, item.authError ? "Passcode needed" : "Will retry");
   const url = linkOf(item);
@@ -340,7 +389,7 @@ function renderLock() {
         const res = await api({ ping: true });
         if (res.ok) {
           items.forEach((i) => { if (i.authError) { i.authError = false; i.attempts = 0; i.status = "pending"; } });
-          location.hash = "#/";
+          location.hash = profile.setupDone ? "#/" : "#/setup";
           route();
           processQueue();
           return;
@@ -370,7 +419,8 @@ let draft = "";
 
 function greeting() {
   const hr = new Date().getHours();
-  return hr < 12 ? "Good morning" : hr < 17 ? "Good afternoon" : "Good evening";
+  const hi = hr < 12 ? "Good morning" : hr < 17 ? "Good afternoon" : "Good evening";
+  return profile.name ? `${hi}, ${profile.name}` : hi;
 }
 
 async function renderDump() {
@@ -479,6 +529,8 @@ async function renderDump() {
     h("button", { class: "tool", onclick: () => picker("*/*") }, h("span", { class: "ico" }, "📎"), "File")
   );
 
+  const tidyCard = tidyBanner();
+  if (tidyCard) banners.unshift(tidyCard);
   view().replaceChildren(
     ...banners,
     h("h1", {}, greeting()),
@@ -625,7 +677,10 @@ function renderPantry() {
   setTab("pantry");
   const counts = {};
   for (const i of items) if (i.status === "done" && i.shelf) counts[i.shelf] = (counts[i.shelf] || 0) + 1;
-  const used = shelves.filter((s) => counts[s.name]).sort((a, b) => counts[b.name] - counts[a.name]);
+  const used = shelves
+    .filter((s) => counts[s.name] || s.pinned)
+    .sort((a, b) => (b.pinned - a.pinned) || ((counts[b.name] || 0) - (counts[a.name] || 0)));
+  const empty = shelves.filter((s) => !counts[s.name] && !s.pinned);
   const waiting = items.filter((i) => i.status !== "done").length;
 
   const results = h("div", { class: "list" });
@@ -651,49 +706,161 @@ function renderPantry() {
     }
   }
 
-  const jars = used.map((s) =>
-    h("a", { class: "jar", href: `#/shelf/${encodeURIComponent(s.name)}`, style: `--lid:${lidFor(s.name)}` },
-      h("div", { class: "e" }, s.emoji),
-      h("div", { class: "n" }, s.name),
-      h("div", { class: "c" }, `${counts[s.name]} ${counts[s.name] === 1 ? "thing" : "things"}`)
-    )
+  const jar = (s) => h("a", { class: "jar", href: `#/shelf/${encodeURIComponent(s.name)}`, style: `--lid:${lidFor(s.name)}` },
+    s.pinned ? h("span", { class: "pin", "aria-label": "Pinned" }, "📌") : null,
+    h("div", { class: "e" }, s.emoji),
+    h("div", { class: "n" }, s.name),
+    h("div", { class: "c" }, counts[s.name] ? `${counts[s.name]} ${counts[s.name] === 1 ? "thing" : "things"}` : "Empty so far")
   );
   body.append(
     h("div", { class: "label" }, "Shelves"),
-    items.length
+    items.length || used.length
       ? h("div", { class: "shelves" },
           h("a", { class: "jar", href: "#/shelf/*", style: "--lid: var(--ink)" },
             h("div", { class: "e" }, "🗂️"), h("div", { class: "n" }, "Everything"), h("div", { class: "c" }, `${items.length} total`)),
-          ...jars,
+          ...used.map(jar),
           waiting ? h("a", { class: "jar", href: "#/shelf/~", style: "--lid: var(--honey)" },
             h("div", { class: "e" }, "⏳"), h("div", { class: "n" }, "Still sorting"), h("div", { class: "c" }, `${waiting} waiting`)) : null
         )
-      : h("div", { class: "empty" }, h("div", { class: "e" }, "🫙"), "Nothing on the shelves yet.")
+      : h("div", { class: "empty" }, h("div", { class: "e" }, "🫙"), "Nothing on the shelves yet."),
+    empty.length ? h("details", { class: "more", style: "margin-top:18px" },
+      h("summary", {}, `${empty.length} empty ${empty.length === 1 ? "shelf" : "shelves"} ›`),
+      h("div", { class: "shelves", style: "margin-top:12px" }, ...empty.map(jar))) : null,
+    h("button", { class: "btn", style: "width:100%; margin-top:18px", onclick: () => editShelf(null) }, "＋ New shelf")
   );
 
   liveRefresher = () => { if (location.hash.startsWith("#/pantry")) renderPantry(); };
+  const tidyCard = tidyBanner();
   view().replaceChildren(
+    ...(tidyCard ? [tidyCard] : []),
     h("h1", {}, "Pantry"),
-    h("p", { class: "sub" }, `${items.length} ${items.length === 1 ? "thing" : "things"} on ${used.length} ${used.length === 1 ? "shelf" : "shelves"}`),
+    h("p", { class: "sub" }, `${items.length} ${items.length === 1 ? "thing" : "things"} on ${Object.keys(counts).length} ${Object.keys(counts).length === 1 ? "shelf" : "shelves"}`),
     h("label", { class: "search" }, h("span", { "aria-hidden": "true" }, "🔍"), input),
     results, body
   );
   draw();
 }
 
+let shelfFilter = "";
+
 function renderShelf(name) {
   setTab("pantry");
-  let list, title, emoji;
+  let list, title, emoji, shelf = null;
   if (name === "*") { list = items; title = "Everything"; emoji = "🗂️"; }
   else if (name === "~") { list = items.filter((i) => i.status !== "done"); title = "Still sorting"; emoji = "⏳"; }
-  else { list = items.filter((i) => i.status === "done" && i.shelf === name); title = name; emoji = shelfEmoji(name); }
-  liveRefresher = () => renderShelf(name);
-  view().replaceChildren(
-    h("button", { class: "back", onclick: () => (location.hash = "#/pantry") }, "‹ Pantry"),
+  else {
+    shelf = getShelf(name);
+    list = items.filter((i) => i.status === "done" && i.shelf === name);
+    title = name; emoji = shelfEmoji(name);
+  }
+  const parts = [
+    h("div", { class: "row" },
+      h("button", { class: "back grow", style: "text-align:left", onclick: () => (location.hash = "#/pantry") }, "‹ Pantry"),
+      shelf ? h("button", { class: "back", onclick: () => editShelf(shelf) }, "Edit") : null),
     h("h1", {}, `${emoji} ${title}`),
-    h("p", { class: "sub" }, `${list.length} ${list.length === 1 ? "thing" : "things"}`),
-    h("div", { class: "list" }, ...(list.length ? list.map(itemRow) : [h("div", { class: "empty" }, "Nothing here right now.")]))
+  ];
+  if (shelf && shelf.note) parts.push(h("p", { class: "sub", style: "margin-bottom:6px" }, shelf.note));
+
+  // Section drawers
+  let shown = list;
+  if (shelf && shelf.sections.length) {
+    const secCounts = {};
+    for (const i of list) if (i.section) secCounts[i.section] = (secCounts[i.section] || 0) + 1;
+    const loose = list.filter((i) => !i.section).length;
+    if (shelfFilter && shelfFilter !== "__loose" && !shelf.sections.some((x) => x.name === shelfFilter)) shelfFilter = "";
+    const chip = (label, value, n) => h("button", {
+      class: "drawer" + (shelfFilter === value ? " on" : ""),
+      onclick: () => { shelfFilter = value; renderShelf(name); },
+    }, label, n != null ? h("span", { class: "n" }, String(n)) : null);
+    parts.push(h("div", { class: "drawers" },
+      chip("All", "", list.length),
+      ...shelf.sections.filter((x) => secCounts[x.name]).map((x) => chip(x.name, x.name, secCounts[x.name])),
+      loose && Object.keys(secCounts).length ? chip("Other", "__loose", loose) : null
+    ));
+    if (shelfFilter === "__loose") shown = list.filter((i) => !i.section);
+    else if (shelfFilter) shown = list.filter((i) => i.section === shelfFilter);
+  }
+  parts.push(h("p", { class: "sub" }, `${shown.length} ${shown.length === 1 ? "thing" : "things"}`));
+  parts.push(h("div", { class: "list" }, ...(shown.length ? shown.map(itemRow) : [h("div", { class: "empty" }, "Nothing here right now.")])));
+
+  liveRefresher = () => renderShelf(name);
+  view().replaceChildren(...parts);
+}
+
+/** Edit (or create, when shelf is null) a shelf: name, emoji, color, her note, sections, pin. */
+function editShelf(shelf) {
+  const isNew = !shelf;
+  const draftShelf = normShelf(shelf || { name: "", emoji: "🫙" });
+  const nameIn = h("input", { type: "text", value: draftShelf.name, placeholder: "Shelf name" });
+  const emojiIn = h("input", { type: "text", value: draftShelf.emoji, class: "emoji-in", "aria-label": "Emoji" });
+  const noteIn = h("textarea", { value: draftShelf.note, placeholder: "What goes here, in your words. Example: recipes from Grandma and church potlucks" });
+  let color = draftShelf.color || lidFor(draftShelf.name || "x");
+  const swatches = h("div", { class: "swatches" });
+  const drawSw = () => swatches.replaceChildren(...LIDS.map((c) =>
+    h("button", { class: "sw" + (c === color ? " on" : ""), style: `background:${c}`, "aria-label": "Color", onclick: () => { color = c; drawSw(); } })));
+  drawSw();
+  const secs = draftShelf.sections.map((x) => ({ old: x.name, name: x.name }));
+  const secBox = h("div", {});
+  const drawSecs = () => secBox.replaceChildren(
+    ...secs.map((x, i) => h("div", { class: "row", style: "margin-top:8px" },
+      h("input", { type: "text", value: x.name, class: "grow sec-in", oninput: (e) => { x.name = e.target.value; } }),
+      h("button", { class: "x-btn", "aria-label": "Remove section", onclick: () => { secs.splice(i, 1); drawSecs(); } }, "✕"))),
+    h("button", { class: "btn", style: "margin-top:10px; width:100%", onclick: () => { secs.push({ old: "", name: "" }); drawSecs(); } }, "＋ Add a section")
   );
+  drawSecs();
+  let pinned = draftShelf.pinned;
+  const pinBtn = h("button", { class: "btn", onclick: () => { pinned = !pinned; pinBtn.textContent = pinned ? "📌 Pinned to the top" : "Pin to the top"; } },
+    pinned ? "📌 Pinned to the top" : "Pin to the top");
+
+  const { sheet, close } = openSheet(
+    h("h2", { style: "margin-top:2px" }, isNew ? "New shelf" : "Edit shelf"),
+    h("div", { class: "row" }, emojiIn, h("div", { class: "grow field", style: "margin:0" }, nameIn)),
+    h("div", { class: "label" }, "Lid color"), swatches,
+    h("div", { class: "label" }, "What goes here"),
+    h("div", { class: "field", style: "margin-top:0" }, noteIn),
+    h("p", { class: "sub", style: "font-size:13px; margin:6px 2px 0" }, "The sorter reads this, so the more it sounds like you, the better it files things."),
+    h("div", { class: "label" }, "Sections"), secBox,
+    h("div", { class: "actions" }, pinBtn),
+    h("div", { class: "actions" },
+      isNew ? null : h("button", { class: "btn danger", onclick: async () => {
+        if (!confirm(`Delete the ${draftShelf.name} shelf? Its things will be sorted onto other shelves.`)) return;
+        shelves = shelves.filter((x) => x.name !== shelf.name);
+        await saveShelves();
+        for (const i of items) if (i.shelf === shelf.name) { i.shelf = ""; i.section = ""; i.status = "pending"; i.attempts = 0; await db.putItem(i); }
+        close(); toast("Shelf deleted. Re-sorting its things…");
+        location.hash = "#/pantry"; route(); processQueue();
+      } }, "Delete"),
+      h("button", { class: "btn primary", onclick: async () => {
+        const name = nameIn.value.trim().replace(/\s+/g, " ").slice(0, 40);
+        if (!name) { toast("Give the shelf a name"); return; }
+        if (getShelf(name) && (isNew || getShelf(name) !== shelf)) { toast("There's already a shelf with that name"); return; }
+        const cleanSecs = secs.map((x) => ({ old: x.old, name: x.name.trim().slice(0, 40) })).filter((x) => x.name);
+        const updated = normShelf({ name, emoji: emojiIn.value.trim() || "🫙", color, note: noteIn.value.trim(), sections: cleanSecs.map((x) => ({ name: x.name })), pinned });
+        if (isNew) shelves.push(updated);
+        else {
+          const idx = shelves.indexOf(shelf);
+          shelves[idx] = updated;
+          const renames = {};
+          for (const x of cleanSecs) if (x.old && x.old !== x.name) renames[x.old] = x.name;
+          const kept = new Set(cleanSecs.map((x) => x.name));
+          for (const i of items) {
+            if (i.shelf !== shelf.name) continue;
+            let changed = false;
+            if (shelf.name !== name) { i.shelf = name; changed = true; }
+            if (i.section && renames[i.section]) { i.section = renames[i.section]; changed = true; }
+            if (i.section && !kept.has(i.section)) { i.section = ""; changed = true; }
+            if (changed) await db.putItem(i);
+          }
+        }
+        await saveShelves();
+        close(); toast(isNew ? "Shelf added" : "Saved");
+        location.hash = `#/shelf/${encodeURIComponent(name)}`;
+        route();
+      } }, isNew ? "Add shelf" : "Save")
+    )
+  );
+  sheet.addEventListener("dismiss", close);
+  if (isNew) setTimeout(() => nameIn.focus(), 300);
 }
 
 // ----- One item -----
@@ -758,18 +925,44 @@ async function renderItem(id) {
       if (!name) { shelfSel.value = item.shelf || ""; return; }
       v = await ensureShelf(name, "🫙");
     }
+    const from = placeLabel(item.shelf, item.section);
     item.shelf = v;
+    item.section = "";
     if (item.status !== "done") item.status = "done";
     await save();
-    toast(`Moved to ${v}`);
+    await addLesson(item, from, placeLabel(item.shelf, ""));
+    toast(`Moved to ${v}. I'll remember that.`);
     renderItem(id);
   });
+  const curShelf = getShelf(item.shelf);
+  let secSel = null;
+  if (curShelf && item.status === "done") {
+    secSel = h("select", {},
+      h("option", { value: "", selected: !item.section }, curShelf.sections.length ? "No section" : "No sections yet"),
+      ...curShelf.sections.map((x) => h("option", { value: x.name, selected: x.name === item.section }, x.name)),
+      h("option", { value: "__new" }, "＋ New section…")
+    );
+    secSel.addEventListener("change", async () => {
+      let v = secSel.value;
+      if (v === "__new") {
+        const name = prompt(`New section in ${curShelf.name}`);
+        if (!name) { secSel.value = item.section || ""; return; }
+        v = await ensureSection(curShelf.name, name);
+      }
+      const from = placeLabel(item.shelf, item.section);
+      item.section = v;
+      await save();
+      await addLesson(item, from, placeLabel(item.shelf, item.section));
+      toast(v ? `Moved to ${v}. I'll remember that.` : "Took it out of the section");
+      renderItem(id);
+    });
+  }
   parts.push(h("div", { class: "meta", style: "margin-top:8px" },
     h("span", { class: "pill" }, `${KIND_ICON[item.kind] || "📝"} ${when(item.created)}`),
     item.status === "pending" ? h("span", { class: "pill busy dots" }, "Sorting") : null,
     item.status === "error" ? h("span", { class: "pill err" }, item.error || "Couldn't sort") : null
   ));
-  parts.push(h("div", { class: "field" }, shelfSel));
+  parts.push(h("div", { class: "field two" }, shelfSel, secSel));
 
   if (item.summary) parts.push(h("div", { class: "field summary" }, item.summary));
   if (item.tags && item.tags.length) {
@@ -831,12 +1024,234 @@ async function shareItem(item) {
   } catch {}
 }
 
+// ----- Curating: automatic tidy-ups (with undo) -----
+
+let tidying = false;
+
+/** Ask Claude for a careful tidy-up and apply it. Returns { summary, moved } or null. */
+async function tidy() {
+  if (tidying) return null;
+  const list = items.filter((i) => i.status === "done").slice(0, 400);
+  if (list.length < 3) return null;
+  tidying = true;
+  try {
+    const res = await api({
+      mode: "tidy",
+      profile: { about: profile.about || "" },
+      shelves: shelvesForAI(true),
+      lessons: lessonLines(),
+      items: list.map((i, idx) => ({ i: idx, t: i.title || (i.note || "").slice(0, 60), s: i.shelf, c: i.section || "", g: (i.tags || []).slice(0, 4) })),
+    }, "/api/plan");
+    if (!res.ok || !res.data.result) return null;
+    const r = res.data.result;
+    const snapshot = { shelves: JSON.parse(JSON.stringify(shelves)), moves: {} };
+    for (const ns of r.new_shelves || []) {
+      const name = await ensureShelf(ns.name, ns.emoji, ns.note);
+      for (const sec of ns.sections || []) await ensureSection(name, sec);
+    }
+    for (const sec of r.new_sections || []) if (getShelf(sec.shelf)) await ensureSection(sec.shelf, sec.name);
+    let moved = 0;
+    for (const m of r.moves || []) {
+      const it = list[m.i];
+      const target = getShelf(m.shelf);
+      if (!it || !target) continue;
+      const section = m.section ? await ensureSection(target.name, m.section) : "";
+      if (it.shelf === target.name && (it.section || "") === section) continue;
+      snapshot.moves[it.id] = { shelf: it.shelf, section: it.section || "" };
+      it.shelf = target.name;
+      it.section = section;
+      await db.putItem(it);
+      moved++;
+    }
+    await saveShelves();
+    const changed = moved || (r.new_sections || []).length || (r.new_shelves || []).length;
+    await db.setMeta("lastTidy", { at: Date.now(), count: items.length, snapshot: changed ? snapshot : null });
+    if (changed && r.summary) {
+      localStorage.setItem("mp_tidy_notice", JSON.stringify({ summary: r.summary, moved, at: Date.now() }));
+    }
+    return { summary: r.summary || "", moved, changed };
+  } catch {
+    return null;
+  } finally {
+    tidying = false;
+  }
+}
+
+/** Tidy on its own now and then: after a dozen new things, at most every two days. */
+async function maybeAutoTidy() {
+  if (!profile.setupDone || !navigator.onLine) return;
+  const last = (await db.getMeta("lastTidy")) || { at: 0, count: 0 };
+  const done = items.filter((i) => i.status === "done").length;
+  if (done - (last.count || 0) >= 12 && Date.now() - (last.at || 0) > 2 * 86400000) {
+    const r = await tidy();
+    if (r && r.changed) refreshLive();
+  }
+}
+
+async function undoTidy() {
+  const last = await db.getMeta("lastTidy");
+  if (!last || !last.snapshot) return;
+  shelves = last.snapshot.shelves.map(normShelf);
+  await saveShelves();
+  for (const [id, place] of Object.entries(last.snapshot.moves)) {
+    const it = items.find((i) => i.id === id);
+    if (!it) continue;
+    it.shelf = place.shelf;
+    it.section = place.section;
+    await db.putItem(it);
+  }
+  await db.setMeta("lastTidy", { ...last, snapshot: null });
+  localStorage.removeItem("mp_tidy_notice");
+  toast("Put everything back");
+  route();
+}
+
+function tidyBanner() {
+  let n = null;
+  try { n = JSON.parse(localStorage.getItem("mp_tidy_notice") || "null"); } catch {}
+  if (!n) return null;
+  return h("div", { class: "banner tidy" },
+    h("b", {}, "✨ I tidied your pantry"),
+    n.summary,
+    h("div", { class: "row", style: "gap:8px" },
+      h("button", { class: "btn", onclick: undoTidy }, "Undo"),
+      h("button", { class: "btn primary", onclick: (e) => { localStorage.removeItem("mp_tidy_notice"); e.target.closest(".banner").remove(); } }, "Nice")
+    )
+  );
+}
+
+// ----- Guided setup -----
+
+const SETUP_PICKS = [
+  "Recipes", "Gift ideas", "Home projects", "Decorating", "Garden", "Holidays", "Family memories",
+  "Grandkids", "Travel", "Health", "Faith", "Crafts", "Business ideas", "Books & shows", "Quotes",
+  "Shopping lists", "Events & parties", "Learning",
+];
+let setupState = { step: 1, name: "", picks: [], about: "", proposal: null };
+
+function renderSetup() {
+  setTab("lock");
+  liveRefresher = null;
+  const st = setupState;
+  const wrap = (...kids) => view().replaceChildren(h("div", { class: "setup" }, ...kids));
+  const dots = h("div", { class: "dots-row" }, ...[1, 2, 3].map((i) => h("span", { class: i === st.step ? "on" : "" })));
+
+  if (st.step === 1) {
+    const nameIn = h("input", { type: "text", value: st.name || profile.name || "Kara", autocomplete: "given-name", class: "big-in" });
+    wrap(
+      dots,
+      h("img", { src: "/icons/apple-touch-icon.png", alt: "", class: "setup-icon" }),
+      h("h1", {}, "Let's make this pantry yours"),
+      h("p", { class: "sub" }, "Three quick questions and I'll set up shelves that fit how you think. You can change anything later."),
+      h("div", { class: "label" }, "What should I call you?"),
+      nameIn,
+      h("button", { class: "big-btn", onclick: () => { st.name = nameIn.value.trim() || "Kara"; st.step = 2; renderSetup(); } }, "Next"),
+      h("button", { class: "link-btn", onclick: skipSetup }, "Skip for now")
+    );
+    setTimeout(() => nameIn.select(), 300);
+    return;
+  }
+
+  if (st.step === 2) {
+    const chips = h("div", { class: "pick-grid" }, ...SETUP_PICKS.map((p) =>
+      h("button", {
+        class: "pick" + (st.picks.includes(p) ? " on" : ""),
+        onclick: (e) => {
+          st.picks = st.picks.includes(p) ? st.picks.filter((x) => x !== p) : [...st.picks, p];
+          e.currentTarget.classList.toggle("on");
+        },
+      }, p)));
+    const about = h("textarea", { value: st.about, placeholder: "Anything else? For example: Christmas baking, ideas for the lake cabin, my church group, gifts for the grandkids…" });
+    const go = h("button", { class: "big-btn" }, "Build my shelves");
+    go.onclick = async () => {
+      st.about = about.value.trim();
+      if (!st.picks.length && !st.about) { toast("Tap a few things or write a little first"); return; }
+      go.disabled = true; go.textContent = "Building your shelves…"; go.classList.add("dots");
+      try {
+        const res = await api({
+          mode: "setup", name: st.name, picks: st.picks, about: st.about,
+          sampleTitles: items.filter((i) => i.title).slice(0, 60).map((i) => i.title),
+        }, "/api/plan");
+        if (!res.ok || !res.data.result) throw new Error(res.data.error || "no result");
+        st.proposal = res.data.result;
+        st.proposal.shelves = (st.proposal.shelves || []).map(normShelf);
+        st.step = 3; renderSetup();
+      } catch {
+        toast("Couldn't reach the shelf builder. Check the internet and try again.");
+        go.disabled = false; go.textContent = "Build my shelves"; go.classList.remove("dots");
+      }
+    };
+    wrap(
+      dots,
+      h("h1", {}, `What do you usually save, ${st.name}?`),
+      h("p", { class: "sub" }, "Tap everything that fits. Then add anything that's special to you."),
+      chips,
+      h("div", { class: "field" }, about),
+      go,
+      h("button", { class: "link-btn", onclick: () => { st.step = 1; renderSetup(); } }, "‹ Back")
+    );
+    return;
+  }
+
+  // Step 3: her proposed shelves
+  const prop = st.proposal;
+  const list = h("div", { class: "list" });
+  const draw = () => list.replaceChildren(...prop.shelves.map((sh, i) =>
+    h("div", { class: "card prop" },
+      h("div", { class: "row" },
+        h("div", { class: "prop-e" }, sh.emoji),
+        h("div", { class: "grow" },
+          h("div", { class: "prop-n", onclick: () => { const n = prompt("Rename this shelf", sh.name); if (n && n.trim()) { sh.name = n.trim().slice(0, 40); draw(); } } }, sh.name),
+          sh.note ? h("div", { class: "s" }, sh.note) : null),
+        h("button", { class: "x-btn", "aria-label": `Remove ${sh.name}`, onclick: () => { prop.shelves.splice(i, 1); draw(); } }, "✕")),
+      sh.sections.length ? h("div", { class: "tags", style: "margin-top:10px" }, ...sh.sections.map((x) => h("span", { class: "tag" }, x.name))) : null
+    )));
+  draw();
+  const apply = h("button", { class: "big-btn" }, "Looks good");
+  apply.onclick = async () => {
+    if (!prop.shelves.length) { toast("Keep at least one shelf"); return; }
+    apply.disabled = true; apply.textContent = "Setting up your pantry…"; apply.classList.add("dots");
+    const chosen = new Set(prop.shelves.map((x) => x.name.toLowerCase()));
+    const keepOld = shelves.filter((x) => !chosen.has(x.name.toLowerCase()) && items.some((i) => i.shelf === x.name));
+    shelves = [...prop.shelves.map(normShelf), ...keepOld];
+    await saveShelves();
+    profile = { ...profile, name: st.name, about: [st.picks.join(", "), st.about].filter(Boolean).join(". "), setupDone: true };
+    await saveProfile();
+    if (items.some((i) => i.status === "done")) {
+      await tidy();
+      // Old default shelves that ended up empty go away.
+      shelves = shelves.filter((x) => chosen.has(x.name.toLowerCase()) || items.some((i) => i.shelf === x.name));
+      await saveShelves();
+    }
+    localStorage.removeItem("mp_tidy_notice");
+    setupState = { step: 1, name: "", picks: [], about: "", proposal: null };
+    location.hash = "#/";
+    route();
+    toast(`Your pantry is ready, ${profile.name}!`);
+  };
+  wrap(
+    dots,
+    h("h1", {}, "Here are your shelves"),
+    h("p", { class: "sub" }, prop.greeting || "Tap a name to rename it, or ✕ to drop it. Everything can change later, and it keeps getting smarter as you use it."),
+    list,
+    apply,
+    h("button", { class: "link-btn", onclick: () => { st.step = 2; renderSetup(); } }, "‹ Try different answers")
+  );
+}
+
+async function skipSetup() {
+  profile = { ...profile, name: setupState.name || profile.name || "Kara", setupDone: true };
+  await saveProfile();
+  location.hash = "#/";
+  route();
+}
+
 // ----- Settings, backup and restore -----
 
 async function exportBackup() {
   toast("Packing up your pantry…");
   const parts = [`{"app":"mind-pantry","version":${JSON.stringify(VERSION)},"exportedAt":${Date.now()},`];
-  parts.push(`"shelves":${JSON.stringify(shelves)},"items":${JSON.stringify(items)},"blobs":{`);
+  parts.push(`"shelves":${JSON.stringify(shelves)},"profile":${JSON.stringify(profile)},"lessons":${JSON.stringify(lessons)},"items":${JSON.stringify(items)},"blobs":{`);
   let first = true;
   for (const i of items) {
     if (!i.hasBlob) continue;
@@ -871,7 +1286,12 @@ async function importBackup(file) {
     const data = JSON.parse(await file.text());
     if (data.app !== "mind-pantry") throw new Error("not ours");
     let added = 0;
-    for (const s of data.shelves || []) await ensureShelf(s.name, s.emoji);
+    for (const s of data.shelves || []) {
+      const name = await ensureShelf(s.name, s.emoji, s.note);
+      for (const x of s.sections || []) await ensureSection(name, typeof x === "string" ? x : x.name);
+    }
+    if (data.profile && !profile.setupDone) { profile = data.profile; await saveProfile(); }
+    if (Array.isArray(data.lessons) && !lessons.length) { lessons = data.lessons; await db.setMeta("lessons", lessons); }
     for (const it of data.items || []) {
       if (items.some((i) => i.id === it.id)) continue;
       const b = data.blobs && data.blobs[it.id];
@@ -917,11 +1337,27 @@ async function renderSettings() {
         h("div", { class: "grow" }, h("div", {}, "Protected storage"), persisted))
     ),
     restoreInput,
-    h("div", { class: "label" }, "Shelves"),
+    h("div", { class: "label" }, "Make it yours"),
     h("div", { class: "card" },
       h("div", { class: "set-row" },
-        h("div", { class: "grow" }, h("div", {}, `${shelves.length} shelves`), h("div", { class: "v" }, shelves.map((s) => `${s.emoji} ${s.name}`).join("  ·  ")))
-      )
+        h("div", { class: "grow" }, h("div", {}, "Your name"), h("div", { class: "v" }, profile.name || "Not set")),
+        h("button", { onclick: async () => { const n = prompt("What should I call you?", profile.name || ""); if (n && n.trim()) { profile.name = n.trim(); await saveProfile(); renderSettings(); } } }, "Change")),
+      h("div", { class: "set-row" },
+        h("div", { class: "grow" }, h("div", {}, "Tidy up now"), h("div", { class: "v" }, "I also do this on my own every so often. You can always undo.")),
+        h("button", { onclick: async (e) => {
+          e.target.disabled = true; e.target.textContent = "Tidying…";
+          const r = await tidy();
+          e.target.disabled = false; e.target.textContent = "Tidy";
+          if (!r) toast("Couldn't tidy right now");
+          else if (!r.changed) toast("Everything's already in a good spot");
+          else { location.hash = "#/pantry"; }
+        } }, "Tidy")),
+      h("div", { class: "set-row" },
+        h("div", { class: "grow" }, h("div", {}, "Redo the guided setup"), h("div", { class: "v" }, `${shelves.length} shelves now. Your things stay safe.`)),
+        h("button", { onclick: () => { setupState = { step: 1, name: profile.name || "", picks: [], about: "", proposal: null }; location.hash = "#/setup"; } }, "Start")),
+      h("div", { class: "set-row" },
+        h("div", { class: "grow" }, h("div", {}, "Things I've learned"), h("div", { class: "v" }, lessons.length ? `${lessons.length} of your moves help me sort` : "When you move something, I remember it")),
+        lessons.length ? h("button", { onclick: async () => { if (confirm("Forget what I've learned from your moves?")) { lessons = []; await db.setMeta("lessons", lessons); renderSettings(); } } }, "Forget") : null)
     ),
     h("div", { class: "label" }, "Access"),
     h("div", { class: "card" },
@@ -956,6 +1392,7 @@ function route() {
   const hash = location.hash || "#/";
   const [, page, arg] = hash.split("/");
   window.scrollTo(0, 0);
+  if (page === "setup" || !profile.setupDone) return renderSetup();
   if (page === "pantry") return renderPantry();
   if (page === "shelf") return renderShelf(decodeURIComponent(arg || "*"));
   if (page === "item") return renderItem(arg);
@@ -964,8 +1401,11 @@ function route() {
 }
 
 async function start() {
-  shelves = (await db.getMeta("shelves")) || DEFAULT_SHELVES.map(([name, emoji]) => ({ name, emoji }));
-  if (!(await db.getMeta("shelves"))) await saveShelves();
+  const savedShelves = await db.getMeta("shelves");
+  shelves = (savedShelves || DEFAULT_SHELVES.map(([name, emoji]) => ({ name, emoji }))).map(normShelf);
+  await saveShelves();
+  profile = (await db.getMeta("profile")) || {};
+  lessons = (await db.getMeta("lessons")) || [];
   items = await db.allItems();
   window.addEventListener("hashchange", route);
   window.addEventListener("online", processQueue);

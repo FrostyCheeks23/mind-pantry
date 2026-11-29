@@ -9,8 +9,13 @@ screenshots, voice notes, links and files without sorting them. Your job is to f
 find later. Be warm, practical and concise. Write titles like a tidy jar label, not like a headline.
 
 Rules:
-- Pick the best existing shelf if one fits reasonably. Only invent a new shelf when nothing fits; keep shelf
-  names short (1 to 3 words, Title Case) and broad enough to hold future items.
+- Pick the best existing shelf if one fits reasonably. Each shelf may have a note written by the owner saying
+  what belongs there: follow those notes closely. Only invent a new shelf when nothing fits; keep shelf names
+  short (1 to 3 words, Title Case) and broad enough to hold future items.
+- Sections: if the chosen shelf has sections, put the item in the best one, or leave section empty if none fits.
+  Only invent a new section when the shelf has no section that fits AND the item clearly starts a group that
+  will grow (for example a "Christmas" section in Recipes). Keep section names short (1 to 3 words, Title Case).
+- The owner's past corrections show how she thinks. When a correction matches, do what she did.
 - Tags: 2 to 6 lowercase words or short phrases that someone might search for later (people, places, foods,
   products, projects, occasions).
 - Summary: 1 or 2 plain sentences saying what this is and why it might matter later.
@@ -27,6 +32,7 @@ const TOOL = {
     properties: {
       title: { type: "string", description: "Short label, 2 to 8 words" },
       shelf: { type: "string", description: "Existing shelf name, or a new short one" },
+      section: { type: "string", description: "Section inside the shelf, or empty" },
       new_shelf_emoji: { type: "string", description: "One emoji, only when shelf is new" },
       tags: { type: "array", items: { type: "string" } },
       summary: { type: "string" },
@@ -125,6 +131,13 @@ export default async (req) => {
   const model = Netlify.env.get("CLAUDE_MODEL") || "claude-haiku-5-5";
 
   const shelves = Array.isArray(body.shelves) ? body.shelves.slice(0, 80) : [];
+  const shelfLines = shelves.map((s) => {
+    if (typeof s === "string") return `- ${s}`;
+    const secs = Array.isArray(s.sections) && s.sections.length ? ` | sections: ${s.sections.join(", ")}` : "";
+    const note = s.note ? ` | owner's note: ${s.note}` : "";
+    return `- ${s.name}${note}${secs}`;
+  });
+  const lessons = Array.isArray(body.lessons) ? body.lessons.slice(-15) : [];
   const parts = [];
   let link = null;
 
@@ -158,7 +171,9 @@ export default async (req) => {
   if (body.text) describe.push(`What they wrote or said:\n${String(body.text).slice(0, 20000)}`);
   if (body.kind === "voice" && !body.text) describe.push("(A voice recording with no transcript.)");
   if (body.kind === "video") describe.push("(A video. The picture is one frame from it.)");
-  describe.push(`Existing shelves: ${shelves.length ? shelves.join(", ") : "(none yet)"}`);
+  if (body.profile && body.profile.about) describe.push(`About the owner and what she saves: ${String(body.profile.about).slice(0, 1500)}`);
+  describe.push(`Existing shelves:\n${shelfLines.length ? shelfLines.join("\n") : "(none yet)"}`);
+  if (lessons.length) describe.push(`Her past corrections:\n${lessons.map((l) => `- ${l}`).join("\n")}`);
   describe.push(`Today's date: ${body.today || new Date().toISOString().slice(0, 10)}`);
   parts.push({ type: "text", text: describe.join("\n\n") });
 
