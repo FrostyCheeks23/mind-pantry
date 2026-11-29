@@ -1,0 +1,194 @@
+// Mind Pantry: sorts one dumped item with Claude.
+// The phone sends the item (text, a resized photo, a PDF or a link) and the current shelf names.
+// Claude returns a title, shelf, tags, summary, any text it read, and to-dos. Nothing is stored here.
+
+const API = "https://api.anthropic.com/v1/messages";
+
+const SYSTEM = `You organize a personal "Mind Pantry": a place where one person dumps ideas, notes, photos,
+screenshots, voice notes, links and files without sorting them. Your job is to file each item so it is easy to
+find later. Be warm, practical and concise. Write titles like a tidy jar label, not like a headline.
+
+Rules:
+- Pick the best existing shelf if one fits reasonably. Only invent a new shelf when nothing fits; keep shelf
+  names short (1 to 3 words, Title Case) and broad enough to hold future items.
+- Tags: 2 to 6 lowercase words or short phrases that someone might search for later (people, places, foods,
+  products, projects, occasions).
+- Summary: 1 or 2 plain sentences saying what this is and why it might matter later.
+- extracted_text: if there is a photo, screenshot or document, transcribe the important readable text in it
+  (recipes, lists, addresses, quotes, handwriting). Leave empty if there is none.
+- todos: only real, specific actions the person might need to do ("Call the florist", "Buy cardamom").
+  Include a due date in YYYY-MM-DD only when one is clearly stated. Usually this is an empty list.`;
+
+const TOOL = {
+  name: "file_item",
+  description: "File the item on a pantry shelf.",
+  input_schema: {
+    type: "object",
+    properties: {
+      title: { type: "string", description: "Short label, 2 to 8 words" },
+      shelf: { type: "string", description: "Existing shelf name, or a new short one" },
+      new_shelf_emoji: { type: "string", description: "One emoji, only when shelf is new" },
+      tags: { type: "array", items: { type: "string" } },
+      summary: { type: "string" },
+      extracted_text: { type: "string" },
+      todos: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: { text: { type: "string" }, due: { type: "string" } },
+          required: ["text"],
+        },
+      },
+    },
+    required: ["title", "shelf", "tags", "summary"],
+  },
+};
+
+const json = (body, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+function authorized(req) {
+  const pass = Netlify.env.get("PANTRY_PASSCODE");
+  if (!pass) return false;
+  return (req.headers.get("x-pantry-key") || "").trim() === pass.trim();
+}
+
+/** Fetch a web page and pull out its title, description, preview image and readable text. */
+async function readLink(url) {
+  const out = { url, title: "", description: "", image: "", text: "" };
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 8000);
+    const res = await fetch(url, {
+      signal: ctrl.signal,
+      redirect: "follow",
+      headers: { "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile Safari/604.1" },
+    });
+    clearTimeout(t);
+    out.url = res.url || url;
+    const html = (await res.text()).slice(0, 600000);
+    const meta = (name) => {
+      const re = new RegExp(
+        `<meta[^>]+(?:property|name)=["']${name}["'][^>]*content=["']([^"']*)["']|<meta[^>]+content=["']([^"']*)["'][^>]*(?:property|name)=["']${name}["']`,
+        "i"
+      );
+      const m = html.match(re);
+      return m ? decode(m[1] || m[2] || "") : "";
+    };
+    const titleTag = html.match(/<title[^>]*>([^<]*)<\/title>/i);
+    out.title = meta("og:title") || (titleTag ? decode(titleTag[1]) : "");
+    out.description = meta("og:description") || meta("description");
+    out.image = meta("og:image");
+    if (out.image && out.image.startsWith("/")) out.image = new URL(out.image, out.url).toString();
+    out.text = decode(
+      html
+        .replace(/<script[\s\S]*?<\/script>/gi, " ")
+        .replace(/<style[\s\S]*?<\/style>/gi, " ")
+        .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ")
+        .replace(/<[^>]+>/g, " ")
+    )
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 12000);
+  } catch (e) {
+    out.error = "Couldn't open the link";
+  }
+  return out;
+}
+
+function decode(s) {
+  return s
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .trim();
+}
+
+export default async (req) => {
+  if (req.method !== "POST") return json({ error: "POST only" }, 405);
+  if (!authorized(req)) return json({ error: "Wrong passcode" }, 401);
+
+  let body;
+  try {
+    body = await req.json();
+  } catch {
+    return json({ error: "Bad request" }, 400);
+  }
+  if (body.ping) return json({ ok: true });
+
+  const key = Netlify.env.get("ANTHROPIC_API_KEY");
+  if (!key) return json({ error: "The Claude API key isn't set up yet" }, 500);
+  const model = Netlify.env.get("CLAUDE_MODEL") || "claude-haiku-5-5";
+
+  const shelves = Array.isArray(body.shelves) ? body.shelves.slice(0, 80) : [];
+  const parts = [];
+  let link = null;
+
+  if (body.url) {
+    link = await readLink(body.url);
+    parts.push({
+      type: "text",
+      text:
+        `A link was saved: ${link.url}\n` +
+        (link.title ? `Page title: ${link.title}\n` : "") +
+        (link.description ? `Page description: ${link.description}\n` : "") +
+        (link.text ? `Page text (trimmed):\n${link.text}\n` : link.error ? "(The page couldn't be opened.)\n" : ""),
+    });
+  }
+  if (body.image && body.image.data) {
+    parts.push({
+      type: "image",
+      source: { type: "base64", media_type: body.image.mime || "image/jpeg", data: body.image.data },
+    });
+  }
+  if (body.pdf && body.pdf.data) {
+    parts.push({
+      type: "document",
+      source: { type: "base64", media_type: "application/pdf", data: body.pdf.data },
+    });
+  }
+
+  const describe = [];
+  describe.push(`Kind of item: ${body.kind || "note"}`);
+  if (body.fileName) describe.push(`File name: ${body.fileName}`);
+  if (body.text) describe.push(`What they wrote or said:\n${String(body.text).slice(0, 20000)}`);
+  if (body.kind === "voice" && !body.text) describe.push("(A voice recording with no transcript.)");
+  if (body.kind === "video") describe.push("(A video. The picture is one frame from it.)");
+  describe.push(`Existing shelves: ${shelves.length ? shelves.join(", ") : "(none yet)"}`);
+  describe.push(`Today's date: ${body.today || new Date().toISOString().slice(0, 10)}`);
+  parts.push({ type: "text", text: describe.join("\n\n") });
+
+  try {
+    const res = await fetch(API, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-api-key": key,
+        "anthropic-version": "2023-06-01",
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: 1500,
+        system: SYSTEM,
+        tools: [TOOL],
+        tool_choice: { type: "tool", name: "file_item" },
+        messages: [{ role: "user", content: parts }],
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      return json({ error: data?.error?.message || `Claude error ${res.status}` }, 502);
+    }
+    const use = (data.content || []).find((c) => c.type === "tool_use");
+    if (!use) return json({ error: "Claude didn't file it" }, 502);
+    return json({ result: use.input, link });
+  } catch (e) {
+    return json({ error: "Couldn't reach Claude" }, 502);
+  }
+};
+
+export const config = { path: "/api/sort", method: ["POST"] };

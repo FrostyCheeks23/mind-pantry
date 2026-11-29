@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+  <title>Mind Pantry</title>
+  <meta name="description" content="Dump anything in. It gets sorted onto shelves and stays findable forever.">
+  <meta name="theme-color" content="#FBF6EE" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1C1A17" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Mind Pantry">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" href="/icons/favicon-32.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,650&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <main id="view" aria-live="polite"></main>
+  <nav id="tabs" aria-label="Main">
+    <a href="#/" data-tab="dump"><span class="tab-ico" aria-hidden="true">＋</span><span>Dump</span></a>
+    <a href="#/pantry" data-tab="pantry"><span class="tab-ico" aria-hidden="true">🫙</span><span>Pantry</span></a>
+    <a href="#/settings" data-tab="settings"><span class="tab-ico" aria-hidden="true">⚙︎</span><span>Settings</span></a>
+  </nav>
+  <div id="sheet-root"></div>
+  <div id="toast" role="status"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
