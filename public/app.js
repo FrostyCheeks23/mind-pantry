@@ -1,6 +1,6 @@
 import { db } from "./db.js";
 
-const VERSION = "0.2.3";
+const VERSION = "0.2.4";
 
 // ---------- Small helpers ----------
 
@@ -377,10 +377,11 @@ function setTab(name) {
 function itemRow(item) {
   let thumb;
   const pic = item.thumb || item.link?.image;
+  const k = `thumb k-${item.kind || "note"}`;
   if (pic) {
-    thumb = h("div", { class: "thumb" }, h("img", { src: pic, alt: "", loading: "lazy", onerror: (e) => e.target.remove() }));
+    thumb = h("div", { class: k }, h("img", { src: pic, alt: "", loading: "lazy", onerror: (e) => { e.target.replaceWith(KIND_ICON[item.kind] || "📝"); } }));
   } else {
-    thumb = h("div", { class: "thumb" }, KIND_ICON[item.kind] || "📝");
+    thumb = h("div", { class: k }, KIND_ICON[item.kind] || "📝");
   }
   const title = item.title || (item.note || item.fileName || item.url || "Something you dumped").slice(0, 80);
   const sub = item.summary || item.note || item.link?.description || "";
@@ -392,9 +393,9 @@ function itemRow(item) {
   return h("a", { class: "item", href: `#/item/${item.id}` },
     thumb,
     h("div", { class: "grow" },
-      h("div", { class: "t" }, title),
+      h("div", { class: "top" }, h("div", { class: "t" }, title), h("span", { class: "when" }, when(item.created))),
       sub ? h("div", { class: "s" }, sub) : null,
-      h("div", { class: "meta" }, pill, h("span", { class: "pill" }, when(item.created)))
+      h("div", { class: "meta" }, pill)
     ),
     url ? h("button", {
       class: "open-link", "aria-label": "Open the link",
@@ -408,7 +409,7 @@ function itemRow(item) {
 function renderLock() {
   setTab("lock");
   const input = h("input", { type: "password", inputmode: "text", placeholder: "Passcode", autocomplete: "current-password" });
-  const err = h("p", { class: "sub", style: "color: var(--danger); min-height: 1.4em; margin-top: 10px" });
+  const err = h("p", { class: "err" });
   const go = h("button", { class: "big-btn", type: "submit" }, "Open my pantry");
   const form = h("form", {
     class: "lock",
@@ -593,9 +594,9 @@ function openSheet(...content) {
 
 async function openRecorder() {
   const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
-  const live = h("textarea", { class: "live", placeholder: Rec ? "Start talking. Your words show up here." : "Talk now. You can also tap here and use the 🎤 on your keyboard to type by voice." });
+  const live = h("textarea", { class: "live", rows: 4, placeholder: Rec ? "Start talking. Your words show up here." : "Talk now. You can also tap here and use the 🎤 on your keyboard to type by voice." });
   const timer = h("div", { class: "timer" }, "0:00");
-  const tip = h("p", { class: "sub", style: "text-align:center; margin: 8px 0 0" }, "Recording…");
+  const tip = h("p", { class: "tip" }, "Recording…");
   let recorder = null, stream = null, chunks = [], recog = null, recording = true, finalText = "";
   const started = Date.now();
   const tick = setInterval(() => {
@@ -634,7 +635,7 @@ async function openRecorder() {
   };
 
   const { sheet, close } = openSheet(
-    h("h2", { style: "text-align:center; margin-top: 4px" }, "Voice note"),
+    h("h2", {}, "Voice note"),
     h("button", { class: "mic", "aria-label": "Stop and save", onclick: save }, "🎙️"),
     timer, tip, live,
     h("div", { class: "actions" },
@@ -642,6 +643,7 @@ async function openRecorder() {
       h("button", { class: "btn primary", onclick: save }, "Save")
     )
   );
+  sheet.classList.add("voice-sheet");
   sheet.addEventListener("dismiss", () => { stopAll(); close(); });
 
   try {
@@ -845,8 +847,11 @@ function editShelf(shelf) {
   const pinBtn = h("button", { class: "btn", onclick: () => { pinned = !pinned; pinBtn.textContent = pinned ? "📌 Pinned to the top" : "Pin to the top"; } },
     pinned ? "📌 Pinned to the top" : "Pin to the top");
 
+  let closeSheet = () => {};
   const { sheet, close } = openSheet(
-    h("h2", { style: "margin-top:2px" }, isNew ? "New shelf" : "Edit shelf"),
+    h("div", { class: "sheet-head" },
+      h("h2", {}, isNew ? "New shelf" : "Edit shelf"),
+      h("button", { class: "link", onclick: () => closeSheet() }, "Cancel")),
     h("div", { class: "row" }, emojiIn, h("div", { class: "grow field", style: "margin:0" }, nameIn)),
     h("div", { class: "label" }, "Lid color"), swatches,
     h("div", { class: "label" }, "What goes here"),
@@ -892,6 +897,7 @@ function editShelf(shelf) {
       } }, isNew ? "Add shelf" : "Save")
     )
   );
+  closeSheet = close;
   sheet.addEventListener("dismiss", close);
   if (isNew) setTimeout(() => nameIn.focus(), 300);
 }
@@ -990,12 +996,22 @@ async function renderItem(id) {
       renderItem(id);
     });
   }
-  parts.push(h("div", { class: "meta", style: "margin-top:8px" },
+  parts.push(h("div", { class: "meta", style: "margin-top:10px" },
     h("span", { class: "pill" }, `${KIND_ICON[item.kind] || "📝"} ${when(item.created)}`),
     item.status === "pending" ? h("span", { class: "pill busy dots" }, "Sorting") : null,
     item.status === "error" ? h("span", { class: "pill err" }, item.error || "Couldn't sort") : null
   ));
-  parts.push(h("div", { class: "field two" }, shelfSel, secSel));
+  // Show them as tidy rows; the real pickers sit invisibly on top so tapping opens the phone's own picker.
+  const pickRow = (label, value, placeholder, sel) => h("label", { class: "pick-row" },
+    h("span", { class: "k" }, label),
+    h("span", { class: "val" + (value ? "" : " placeholder") }, value || placeholder),
+    h("span", { class: "chev", "aria-hidden": "true" }),
+    sel
+  );
+  parts.push(h("div", { class: "card filed" },
+    pickRow("Shelf", item.shelf ? `${shelfEmoji(item.shelf)}  ${item.shelf}` : "", item.status === "done" ? "Pick a shelf" : "Sorting…", shelfSel),
+    secSel ? pickRow("Section", item.section || "", curShelf.sections.length ? "None" : "Add a section", secSel) : null
+  ));
 
   if (item.summary) parts.push(h("div", { class: "field summary" }, item.summary));
   if (item.tags && item.tags.length) {
@@ -1008,12 +1024,15 @@ async function renderItem(id) {
   }
 
   // Their words
-  const note = h("textarea", { value: item.note || "", placeholder: item.kind === "voice" ? "What you said (add or fix words here)" : "Add a note" });
+  const note = h("textarea", { value: item.note || "", rows: 3, placeholder: item.kind === "voice" ? "What you said (add or fix words here)" : "Add a note" });
+  const grow = () => { note.style.height = "auto"; note.style.height = Math.max(96, note.scrollHeight + 2) + "px"; };
+  note.addEventListener("input", grow);
   note.addEventListener("change", () => { item.note = note.value; save(); });
+  setTimeout(grow, 0);
   parts.push(h("div", { class: "label" }, item.kind === "voice" ? "What you said" : "Your note"), h("div", { class: "field", style: "margin-top:0" }, note));
   const noteLinks = [...new Set((item.note || "").match(URL_RE_ALL) || [])].filter((u) => u !== url);
   if (noteLinks.length) {
-    parts.push(h("div", { class: "tags", style: "margin-top:10px" }, ...noteLinks.map((u) =>
+    parts.push(h("div", { class: "tags note-links" }, ...noteLinks.map((u) =>
       h("a", { class: "tag", href: u, onclick: (e) => { e.preventDefault(); openLink(u); } }, `↗ ${hostOf(u)}`))));
   }
 

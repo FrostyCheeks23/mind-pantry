@@ -1,5 +1,5 @@
 // Keeps the app opening instantly and working offline. Dumps made offline are sorted once back online.
-const VERSION = "0.2.3";
+const VERSION = "0.2.4";
 const CACHE = "mind-pantry-" + VERSION;
 const SHELL = [
   "/", "/index.html", "/styles.css", "/app.js", "/db.js", "/manifest.webmanifest",

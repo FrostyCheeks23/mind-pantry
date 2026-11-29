@@ -6,6 +6,19 @@ older deploy). New features bump the middle number; fixes bump the last.
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-11-28
+
+### Changed (polish pass across the whole app)
+- Item page: shelf and section are now tidy "Filed in" rows with proper chevrons instead of raw dropdowns.
+- Voice note: the words box is a full-width, properly styled field.
+- Text boxes: no more resize handles, an accent outline when typing, and the note box grows with its text.
+- List rows: the time sits beside the title, so the shelf tag no longer wraps onto its own line.
+  Rows without a picture get a soft color tile by type (note, link, voice, file).
+- Bottom tabs use matching line icons.
+- The "Put it in the pantry" button is a clean muted gray until there's something to save.
+- Matching heights for inputs and buttons, a Cancel button on the shelf editor, tighter passcode screen,
+  and a toast that no longer wraps awkwardly.
+
 ## [0.2.3] - 2026-11-28
 
 ### Added
