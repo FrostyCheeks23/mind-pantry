@@ -1,6 +1,6 @@
 import { db } from "./db.js";
 
-const VERSION = "0.1.0";
+const VERSION = "0.1.1";
 
 // ---------- Small helpers ----------
 
@@ -59,6 +59,20 @@ function sizeLabel(n) {
 }
 
 const URL_RE = /\bhttps?:\/\/[^\s<>"']+/i;
+const URL_RE_ALL = /\bhttps?:\/\/[^\s<>"']+/gi;
+
+/** The link she actually saved (never a login page a site redirected us to). */
+function linkOf(item) {
+  return item.sourceUrl || item.url || "";
+}
+function openLink(url) {
+  if (!url) return;
+  const w = window.open(url, "_blank", "noopener");
+  if (!w) location.href = url;
+}
+function hostOf(url) {
+  try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return url; }
+}
 const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
 const standalone = window.navigator.standalone === true || window.matchMedia("(display-mode: standalone)").matches;
 
@@ -179,7 +193,7 @@ function kindOf(file) {
 async function createItem({ kind, note = "", url = "", file = null }) {
   const id = (crypto.randomUUID && crypto.randomUUID()) || String(Date.now()) + Math.random().toString(16).slice(2);
   const item = {
-    id, created: Date.now(), updated: Date.now(), kind, note, url,
+    id, created: Date.now(), updated: Date.now(), kind, note, url, sourceUrl: url,
     status: "pending", attempts: 0, title: "", shelf: "", tags: [], summary: "", extracted: "", todos: [],
   };
   if (file) {
@@ -254,7 +268,6 @@ async function sortItem(item) {
     item.extracted = (r.extracted_text || "").trim();
     item.todos = Array.isArray(r.todos) ? r.todos.filter((t) => t && t.text) : [];
     if (res.data.link) item.link = res.data.link;
-    if (item.link && item.link.url) item.url = item.link.url;
     item.status = "done";
     item.error = "";
     item.authError = false;
@@ -293,13 +306,18 @@ function itemRow(item) {
   if (item.status === "done") pill = h("span", { class: "pill shelf" }, `${shelfEmoji(item.shelf)} ${item.shelf}`);
   else if (item.status === "pending") pill = h("span", { class: "pill busy dots" }, "Sorting");
   else pill = h("span", { class: "pill err" }, item.authError ? "Passcode needed" : "Will retry");
+  const url = linkOf(item);
   return h("a", { class: "item", href: `#/item/${item.id}` },
     thumb,
     h("div", { class: "grow" },
       h("div", { class: "t" }, title),
       sub ? h("div", { class: "s" }, sub) : null,
       h("div", { class: "meta" }, pill, h("span", { class: "pill" }, when(item.created)))
-    )
+    ),
+    url ? h("button", {
+      class: "open-link", "aria-label": "Open the link",
+      onclick: (e) => { e.preventDefault(); e.stopPropagation(); openLink(url); },
+    }, "↗") : null
   );
 }
 
@@ -585,7 +603,7 @@ function searchItems(q) {
   if (!words.length) return [];
   return items
     .map((i) => {
-      const hay = [i.title, i.note, i.summary, i.extracted, i.shelf, (i.tags || []).join(" "), i.fileName, i.url,
+      const hay = [i.title, i.note, i.summary, i.extracted, i.shelf, (i.tags || []).join(" "), i.fileName, i.url, i.sourceUrl,
         i.link?.title, i.link?.description, (i.todos || []).map((t) => t.text).join(" ")].join(" ").toLowerCase();
       if (!words.every((w) => hay.includes(w))) return null;
       let score = 0;
@@ -706,13 +724,18 @@ async function renderItem(id) {
         h("div", { class: "grow" }, h("div", { class: "t", style: "font-weight:650" }, item.fileName || "File"), h("div", { class: "sub", style: "margin:0" }, `${sizeLabel(item.size)} · Tap to open`))));
     }
   }
-  if (item.url) {
+  const url = linkOf(item);
+  if (url) {
     const l = item.link || {};
-    parts.push(h("a", { class: "card linkcard", href: item.url, target: "_blank", rel: "noopener", style: "margin-top:10px" },
+    parts.push(h("a", {
+      class: "card linkcard", href: url, target: "_blank", rel: "noopener", style: "margin-top:10px",
+      onclick: (e) => { e.preventDefault(); openLink(url); },
+    },
       l.image ? h("img", { src: l.image, alt: "", onerror: (e) => e.target.remove() }) : h("div", { class: "thumb" }, "🔗"),
       h("div", { class: "grow" },
-        h("div", { style: "font-weight:650" }, l.title || item.url),
-        h("div", { class: "sub", style: "margin:2px 0 0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap" }, new URL(item.url).hostname.replace(/^www\./, "")))));
+        h("div", { style: "font-weight:650" }, l.title || url),
+        h("div", { class: "sub", style: "margin:2px 0 0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap" }, hostOf(url)))));
+    parts.push(h("button", { class: "big-btn", style: "margin-top:10px", onclick: () => openLink(url) }, `Open link ↗  ${hostOf(url)}`));
   }
 
   // Title
@@ -762,6 +785,11 @@ async function renderItem(id) {
   const note = h("textarea", { value: item.note || "", placeholder: item.kind === "voice" ? "What you said (add or fix words here)" : "Add a note" });
   note.addEventListener("change", () => { item.note = note.value; save(); });
   parts.push(h("div", { class: "label" }, item.kind === "voice" ? "What you said" : "Your note"), h("div", { class: "field", style: "margin-top:0" }, note));
+  const noteLinks = [...new Set((item.note || "").match(URL_RE_ALL) || [])].filter((u) => u !== url);
+  if (noteLinks.length) {
+    parts.push(h("div", { class: "tags", style: "margin-top:10px" }, ...noteLinks.map((u) =>
+      h("a", { class: "tag", href: u, onclick: (e) => { e.preventDefault(); openLink(u); } }, `↗ ${hostOf(u)}`))));
+  }
 
   if (item.extracted) {
     parts.push(h("details", { class: "more" }, h("summary", {}, "What it says ›"), h("div", { class: "card pre", style: "margin-top:8px" }, item.extracted)));

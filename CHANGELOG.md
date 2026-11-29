@@ -6,6 +6,14 @@ older deploy). New features bump the middle number; fixes bump the last.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-11-28
+
+### Fixed
+- Saved links are easy to open: a big "Open link" button on the item page, a tappable link card,
+  and a ↗ button on every list row that has a link.
+- The app now keeps the exact link that was pasted. Before, a site like Facebook could swap it for a login page.
+- Links typed inside a note show up as tappable buttons under the note.
+
 ## [0.1.0] - 2026-11-28
 
 ### Added
