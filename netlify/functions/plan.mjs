@@ -127,7 +127,23 @@ export default async (req) => {
   if (!authorized(req)) return json({ error: "Wrong passcode" }, 401);
   const key = Netlify.env.get("ANTHROPIC_API_KEY");
   if (!key) return json({ error: "The Claude API key isn't set up yet" }, 500);
-  const model = Netlify.env.get("CLAUDE_PLAN_MODEL") || "claude-sonnet-5-5";
+  const models = [...new Set([
+    Netlify.env.get("CLAUDE_PLAN_MODEL") || "claude-sonnet-5-5",
+    Netlify.env.get("CLAUDE_MODEL") || "claude-haiku-5-5",
+  ])];
+  // Try the bigger model first; if Claude refuses it, use the everyday model that the sorter already uses.
+  const ask = async (system, tool, text) => {
+    let last;
+    for (const m of models) {
+      try {
+        return await callClaude(key, m, system, tool, text);
+      } catch (e) {
+        last = e;
+        console.error(`plan: model ${m} failed: ${e.message}`);
+      }
+    }
+    throw last;
+  };
 
   let body;
   try {
@@ -146,7 +162,7 @@ export default async (req) => {
       if (Array.isArray(body.sampleTitles) && body.sampleTitles.length) {
         lines.push(`Things already in her pantry:\n${body.sampleTitles.slice(0, 60).map((t) => `- ${t}`).join("\n")}`);
       }
-      const result = await callClaude(key, model, SETUP_SYSTEM, SETUP_TOOL, lines.join("\n\n"));
+      const result = await ask(SETUP_SYSTEM, SETUP_TOOL, lines.join("\n\n"));
       return json({ result });
     }
 
@@ -163,12 +179,13 @@ export default async (req) => {
         `Her items (number | title | shelf > section | tags):\n` +
           items.map((it) => `${it.i} | ${it.t} | ${it.s}${it.c ? " > " + it.c : ""} | ${(it.g || []).join(", ")}`).join("\n")
       );
-      const result = await callClaude(key, model, TIDY_SYSTEM, TIDY_TOOL, lines.join("\n\n"));
+      const result = await ask(TIDY_SYSTEM, TIDY_TOOL, lines.join("\n\n"));
       return json({ result });
     }
 
     return json({ error: "Unknown mode" }, 400);
   } catch (e) {
+    console.error(`plan: ${body.mode} failed: ${e.message}`);
     return json({ error: e.message || "Couldn't reach Claude" }, 502);
   }
 };

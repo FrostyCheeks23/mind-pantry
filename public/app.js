@@ -1,6 +1,6 @@
 import { db } from "./db.js";
 
-const VERSION = "0.2.0";
+const VERSION = "0.2.1";
 
 // ---------- Small helpers ----------
 
@@ -1176,8 +1176,9 @@ function renderSetup() {
         st.proposal = res.data.result;
         st.proposal.shelves = (st.proposal.shelves || []).map(normShelf);
         st.step = 3; renderSetup();
-      } catch {
-        toast("Couldn't reach the shelf builder. Check the internet and try again.");
+      } catch (err) {
+        const why = err && err.message && err.message !== "no result" ? ` (${String(err.message).slice(0, 80)})` : "";
+        toast(navigator.onLine ? `The shelf builder hit a snag${why}. Try again in a minute.` : "You're offline. Connect and try again.");
         go.disabled = false; go.textContent = "Build my shelves"; go.classList.remove("dots");
       }
     };

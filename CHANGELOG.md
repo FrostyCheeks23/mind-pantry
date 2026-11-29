@@ -6,6 +6,13 @@ older deploy). New features bump the middle number; fixes bump the last.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-11-28
+
+### Fixed
+- Guided setup failed with "Couldn't reach the shelf builder". The shelf builder now falls back to the
+  everyday sorting model when the larger model is refused, and logs the reason on the server.
+- Clearer message if the shelf builder ever fails, including the reason.
+
 ## [0.2.0] - 2026-11-28
 
 "Make it yours"
