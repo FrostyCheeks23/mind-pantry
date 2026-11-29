@@ -6,6 +6,15 @@ older deploy). New features bump the middle number; fixes bump the last.
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-11-28
+
+### Added
+- YouTube transcripts: when a YouTube video (including Shorts) has captions, the app reads what's said in the
+  video and Claude turns spoken recipes and instructions into a clean ingredient list and steps.
+  Best effort: YouTube sometimes blocks this, and then it falls back to the title, description and thumbnail.
+- Videos she saves herself: Claude now looks at 6 to 8 frames spread through the video instead of one, and
+  reads on-screen text like ingredients, amounts and steps.
+
 ## [0.2.2] - 2026-11-28
 
 ### Fixed

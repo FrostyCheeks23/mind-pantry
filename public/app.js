@@ -1,6 +1,6 @@
 import { db } from "./db.js";
 
-const VERSION = "0.2.2";
+const VERSION = "0.2.3";
 
 // ---------- Small helpers ----------
 
@@ -216,6 +216,37 @@ function videoFrame(blob, max = 960) {
   });
 }
 
+/** Several stills spread through a video, so Claude can read on-screen text like ingredients and steps. */
+function videoFrames(blob, max = 768) {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(blob);
+    const v = document.createElement("video");
+    const frames = [];
+    let done = false;
+    const finish = () => { if (done) return; done = true; URL.revokeObjectURL(url); resolve(frames); };
+    setTimeout(finish, 25000);
+    v.muted = true; v.playsInline = true; v.preload = "auto"; v.src = url;
+    v.addEventListener("loadeddata", async () => {
+      const d = v.duration;
+      if (!isFinite(d) || d <= 0) return finish();
+      const count = d > 120 ? 8 : 6;
+      for (let i = 0; i < count && !done; i++) {
+        const t = Math.max(0, Math.min(d - 0.1, (d * (i + 0.5)) / count));
+        await new Promise((res) => {
+          const on = () => { v.removeEventListener("seeked", on); res(); };
+          v.addEventListener("seeked", on);
+          setTimeout(res, 3000);
+          v.currentTime = t;
+        });
+        try { frames.push(drawScaled(v, v.videoWidth, v.videoHeight, max).toDataURL("image/jpeg", 0.72)); } catch {}
+      }
+      finish();
+    }, { once: true });
+    v.addEventListener("error", finish);
+    v.load();
+  });
+}
+
 function blobToBase64(blob) {
   return new Promise((resolve, reject) => {
     const r = new FileReader();
@@ -293,8 +324,10 @@ async function sortItem(item) {
       const blob = await db.getBlob(item.id);
       if (blob && item.kind === "photo") {
         body.image = { mime: "image/jpeg", data: (await imageToJpeg(blob, 1568, 0.85)).split(",")[1] };
-      } else if (item.kind === "video" && item.thumb) {
-        body.image = { mime: "image/jpeg", data: item.thumb.split(",")[1] };
+      } else if (item.kind === "video") {
+        const frames = blob ? await videoFrames(blob) : [];
+        if (frames.length) body.images = frames.map((f) => ({ mime: "image/jpeg", data: f.split(",")[1] }));
+        else if (item.thumb) body.image = { mime: "image/jpeg", data: item.thumb.split(",")[1] };
       } else if (blob && /pdf/i.test(item.mime) && blob.size < 3.2 * 1024 * 1024) {
         body.pdf = { data: await blobToBase64(blob) };
       }

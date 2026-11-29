@@ -21,7 +21,9 @@ Rules:
 - Summary: 1 or 2 plain sentences saying what this is and why it might matter later.
 - extracted_text: if there is a photo, screenshot or document, transcribe the important readable text in it
   (recipes, lists, addresses, quotes, handwriting). For a video whose description contains a recipe or
-  instructions, put the ingredients and steps here, cleanly formatted. Leave empty if there is none.
+  instructions, put the ingredients and steps here, cleanly formatted. Use the captions or on-screen text
+  from video frames the same way: turn spoken or shown recipes into a clean ingredient list and steps.
+  Leave empty if there is none.
 - If a link only shows a website's name and nothing about its content, say so briefly in the summary and
   file it on the most likely shelf from any clues (picture, creator, words in the link).
 - todos: only real, specific actions the person might need to do ("Call the florist", "Buy cardamom").
@@ -134,9 +136,59 @@ async function readVideo(url) {
         const t = html.match(/<meta name="title" content="([^"]*)"/);
         if (t) out.title = decode(t[1]);
       }
+      out.transcript = await youtubeTranscript(html);
     } catch {}
   }
-  return out.title || out.text ? out : null;
+  return out.title || out.text || out.transcript ? out : null;
+}
+
+/** Pull a JSON array that follows "key": in a page, matching brackets so nested arrays don't cut it short. */
+function jsonArrayAfter(html, key) {
+  const at = html.indexOf(`"${key}":[`);
+  if (at < 0) return null;
+  let i = html.indexOf("[", at);
+  const start = i;
+  let depth = 0, inStr = false, esc = false;
+  for (; i < html.length && i < start + 200000; i++) {
+    const c = html[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (c === "\\") esc = true;
+      else if (c === '"') inStr = false;
+    } else if (c === '"') inStr = true;
+    else if (c === "[") depth++;
+    else if (c === "]" && --depth === 0) {
+      try { return JSON.parse(html.slice(start, i + 1)); } catch { return null; }
+    }
+  }
+  return null;
+}
+
+/** YouTube captions (often auto-generated) as plain text. Best effort: YouTube sometimes blocks servers. */
+async function youtubeTranscript(html) {
+  const tracks = jsonArrayAfter(html, "captionTracks");
+  if (!Array.isArray(tracks) || !tracks.length) return "";
+  const en = tracks.filter((t) => (t.languageCode || "").startsWith("en"));
+  const pick = en.find((t) => t.kind !== "asr") || en[0] || tracks.find((t) => t.kind !== "asr") || tracks[0];
+  if (!pick || !pick.baseUrl) return "";
+  try {
+    const res = await fetchWithTimeout(pick.baseUrl + "&fmt=json3", {
+      headers: { "accept-language": "en-US,en;q=0.9", cookie: "CONSENT=YES+cb; SOCS=CAI" },
+    }, 6000);
+    const raw = await res.text();
+    let text = "";
+    if (raw.trim().startsWith("{")) {
+      const data = JSON.parse(raw);
+      text = (data.events || [])
+        .map((e) => (e.segs || []).map((x) => x.utf8 || "").join(""))
+        .join(" ");
+    } else {
+      text = decode(raw.replace(/<[^>]+>/g, " "));
+    }
+    return text.replace(/\s+/g, " ").trim().slice(0, 12000);
+  } catch {
+    return "";
+  }
 }
 
 async function imageFromUrl(src) {
@@ -248,12 +300,24 @@ export default async (req) => {
         (link.title ? `${link.video ? "Video" : "Page"} title: ${link.title}\n` : "") +
         (link.author ? `Creator: ${link.author}\n` : "") +
         (link.description ? `Description: ${link.description}\n` : "") +
-        (link.text ? `${link.video ? "Video description" : "Page text"} (trimmed):\n${link.text}\n` : link.error ? "(The page couldn't be opened.)\n" : ""),
+        (link.text ? `${link.video ? "Video description" : "Page text"} (trimmed):\n${link.text}\n` : link.error ? "(The page couldn't be opened.)\n" : "") +
+        (link.transcript ? `What is said in the video (from its captions, may have small errors):\n${link.transcript}\n` : ""),
     });
     // A picture helps a lot for short videos and recipe posts.
     if (link.image && !(body.image && body.image.data)) {
       const pic = await imageFromUrl(link.image);
       if (pic) parts.push(pic);
+    }
+  }
+  if (Array.isArray(body.images) && body.images.length) {
+    const frames = body.images.filter((f) => f && f.data).slice(0, 8);
+    parts.push({
+      type: "text",
+      text: `These are ${frames.length} frames taken in order through a video. Read any words shown on screen ` +
+        `(ingredients, amounts, steps, names, prices) and piece together what the video shows.`,
+    });
+    for (const f of frames) {
+      parts.push({ type: "image", source: { type: "base64", media_type: f.mime || "image/jpeg", data: f.data } });
     }
   }
   if (body.image && body.image.data) {
@@ -274,7 +338,7 @@ export default async (req) => {
   if (body.fileName) describe.push(`File name: ${body.fileName}`);
   if (body.text) describe.push(`What they wrote or said:\n${String(body.text).slice(0, 20000)}`);
   if (body.kind === "voice" && !body.text) describe.push("(A voice recording with no transcript.)");
-  if (body.kind === "video") describe.push("(A video. The picture is one frame from it.)");
+  if (body.kind === "video" && !(Array.isArray(body.images) && body.images.length)) describe.push("(A video. The picture is one frame from it.)");
   if (body.profile && body.profile.about) describe.push(`About the owner and what she saves: ${String(body.profile.about).slice(0, 1500)}`);
   describe.push(`Existing shelves:\n${shelfLines.length ? shelfLines.join("\n") : "(none yet)"}`);
   if (lessons.length) describe.push(`Her past corrections:\n${lessons.map((l) => `- ${l}`).join("\n")}`);
