@@ -304,3 +304,21 @@ details.more summary::-webkit-details-marker { display: none; }
 .codebox { display: flex; align-items: center; gap: 10px; background: var(--card-2); border-radius: 12px; padding: 10px 12px; margin: 8px 0; }
 .codebox code { background: none; padding: 0; flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .copy { flex: none; border: 0; border-radius: 10px; background: var(--accent); color: var(--accent-ink); font-weight: 700; font-size: 14px; padding: 7px 12px; }
+
+/* v0.3.1: clearer Dump it guide */
+.blue { color: #0a84ff; font-weight: 600; }
+.banner.tip p { margin: 8px 0 0; font-size: 15px; line-height: 1.5; }
+.see { margin: 10px 0 2px; padding: 9px 12px; border-radius: 10px; background: var(--card-2); font-size: 14px; line-height: 1.5; }
+.fields { margin: 8px 0; border-radius: 12px; background: var(--card-2); overflow: hidden; font-size: 14px; }
+.fields > div { display: grid; grid-template-columns: 0.8fr 1fr 1.3fr; gap: 8px; align-items: center; padding: 9px 12px; border-top: 1px solid var(--line); }
+.fields > div:first-child { border-top: 0; }
+.fields .fh { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; font-weight: 700; }
+.fields code { background: none; padding: 0; }
+.checklist { padding: 4px 16px; }
+.checklist > div { padding: 11px 0; border-bottom: 1px solid var(--line); font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
+.checklist > div:last-child { border-bottom: 0; }
+.checklist .small { color: var(--muted); font-size: 13px; }
+.fix { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.fix:last-child { border-bottom: 0; }
+.fix .ft { font-weight: 700; }
+.fix p { margin: 4px 0 0; font-size: 15px; line-height: 1.5; }

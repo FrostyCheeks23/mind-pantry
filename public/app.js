@@ -1,6 +1,6 @@
 import { db } from "./db.js";
 
-const VERSION = "0.3.0";
+const VERSION = "0.3.1";
 
 // ---------- Small helpers ----------
 
@@ -1351,48 +1351,109 @@ function renderShortcutGuide() {
   setTab("settings");
   liveRefresher = null;
   const endpoint = `${location.origin}/api/inbox`;
+  const pass = getKey();
   const copy = (value, label) => h("button", { class: "copy", onclick: async () => {
     try { await navigator.clipboard.writeText(value); toast(`${label} copied`); } catch { toast("Press and hold to copy"); }
   } }, "Copy");
+  const code = (value, label) => h("div", { class: "codebox" }, h("code", {}, value), copy(value, label));
+  const blue = (t) => h("span", { class: "blue" }, t);
+  const see = (...parts) => h("div", { class: "see" }, h("b", {}, "You should see: "), ...parts);
+  const para = (...parts) => h("p", {}, ...parts);
   const step = (n, title, ...body) => h("div", { class: "step" },
     h("div", { class: "num" }, String(n)),
-    h("div", { class: "grow" }, h("div", { class: "st" }, title), ...body.map((b) => (typeof b === "string" ? h("p", {}, b) : b))));
-  const code = (value, label) => h("div", { class: "codebox" }, h("code", {}, value), copy(value, label));
+    h("div", { class: "grow" }, h("div", { class: "st" }, title), ...body.map((b) => (typeof b === "string" ? para(b) : b))));
+  const fix = (title, ...tips) => h("div", { class: "fix" }, h("div", { class: "ft" }, title), ...tips.map((t) => para(t)));
 
   view().replaceChildren(
     h("button", { class: "back", onclick: () => (location.hash = "#/settings") }, "‹ Settings"),
     h("h1", {}, "Dump it from anywhere"),
-    h("p", { class: "sub" }, "Build this once in the Shortcuts app on any iPhone. After that, “Dump it” shows up when you tap Share in Facebook, Instagram, Safari, Photos and more. You can also say “Hey Siri, Dump it.”"),
+    h("p", { class: "sub" }, "Build this once in the Shortcuts app on any iPhone, about 10 minutes. After that, “Dump it” shows up when you tap Share in Facebook, Instagram, Safari, Photos and more, and you can say “Hey Siri, Dump it.”"),
+    h("div", { class: "banner tip" },
+      h("b", {}, "Two things to know first"),
+      para(h("b", {}, "Blue words are choices. "), "When you tap a box, a row of blue choices shows up above the keyboard. Tap the one the step names. If it isn't there, swipe that row sideways or tap ", blue("Select Variable"), "."),
+      para(h("b", {}, "Shortcuts guesses wrong. "), "New actions often fill themselves in with the wrong blue word. The steps tell you when to tap it, tap ", blue("Clear Variable"), ", and pick the right one.")),
     h("div", { class: "card guide" },
       step(1, "Make a new shortcut",
-        "Open the Shortcuts app and tap ＋. Tap the name at the top, choose Rename, and call it Dump it."),
-      step(2, "Let it show up when you tap Share",
-        "Tap the ⓘ button at the bottom and turn on Show in Share Sheet. Tap Done.",
-        "At the top you'll now see “Receive Any input from Share Sheet”. Tap “Continue” next to “If there's no input” and pick Ask For, then Text. That's what lets you dictate an idea to Siri."),
-      step(3, "Add your passcode",
-        "Tap Search Actions, add Text, and type the Mind Pantry passcode into it."),
-      step(4, "Pick out links and photos",
-        "Add Get URLs from Input. Then add Get Images from Input. If either one doesn't say Shortcut Input, tap the blue word and choose Shortcut Input."),
-      step(5, "Send it to the pantry",
-        "Add Get Contents of URL and paste this address:",
+        para("Open the ", h("b", {}, "Shortcuts"), " app and tap ", h("b", {}, "＋"), " at the top right."),
+        para("Tap the name at the top (“New Shortcut”), choose ", h("b", {}, "Rename"), ", type ", h("b", {}, "Dump it"), " and tap Done.")),
+      step(2, "Add your passcode first",
+        para("Tap ", h("b", {}, "Search Actions"), " at the bottom, type ", h("b", {}, "Text"), ", and tap the ", h("b", {}, "Text"), " action (yellow icon)."),
+        para("Tap inside its box and paste your passcode:"),
+        pass ? code(pass, "Passcode") : para("(Type the same passcode you use to open Mind Pantry.)"),
+        see("a yellow Text box with your passcode in it. No spaces before or after.")),
+      step(3, "Turn on the Share button",
+        para("Tap the ", h("b", {}, "ⓘ"), " button at the bottom. (It stays gray until step 2 is done.) Turn on ", h("b", {}, "Show in Share Sheet"), ", then tap Done."),
+        see("a gray box at the very top: ", blue("Receive Images and 18 more from Share Sheet"), ". That's fine as is.")),
+      step(4, "Let Siri take ideas",
+        para("In that gray box, under “If there's no input”, tap the blue ", blue("Continue"), " and pick ", h("b", {}, "Ask For"), "."),
+        see(blue("Ask For"), " ", blue("Text"), ". If the second word isn't Text, tap it and pick Text.")),
+      step(5, "Grab photos",
+        para("Search Actions for ", h("b", {}, "Get Images"), " and tap ", h("b", {}, "Get Images from Input"), "."),
+        para("It probably says “from ", blue("Text"), "”. Tap that blue word, tap ", blue("Clear Variable"), ", tap the empty spot, and pick ", blue("Shortcut Input"), "."),
+        see("Get images from ", blue("Shortcut Input"), ".")),
+      step(6, "Grab links",
+        para("Search Actions for ", h("b", {}, "Get URLs"), " and tap ", h("b", {}, "Get URLs from Input"), "."),
+        para("Same fix: tap the blue word, ", blue("Clear Variable"), ", tap the empty spot, pick ", blue("Shortcut Input"), "."),
+        see("Get URLs from ", blue("Shortcut Input"), ".")),
+      step(7, "Add the send action",
+        para("Search Actions for ", h("b", {}, "Get Contents of URL"), " and tap it."),
+        para("It fills in “", blue("URLs"), "” by itself. Tap that, tap ", blue("Clear Variable"), ", tap the empty spot, and paste this address:"),
         code(endpoint, "Address"),
-        "Tap the arrow to show more. Set Method to POST.",
-        "Under Headers, tap Add new header. Key:",
-        code("x-pantry-key", "Header"),
-        "For the value, tap it and choose the Text variable (your passcode) from the bar above the keyboard.",
-        "Set Request Body to Form and add three fields:",
-        h("ul", {},
-          h("li", {}, h("b", {}, "Text"), " named ", h("code", {}, "text"), ", value Shortcut Input"),
-          h("li", {}, h("b", {}, "Text"), " named ", h("code", {}, "url"), ", value URLs"),
-          h("li", {}, h("b", {}, "File"), " named ", h("code", {}, "file"), ", value Images"))),
-      step(6, "Show the check mark",
-        "Add Show Notification and set it to Contents of URL. Tap Done. That's it!"),
-      step(7, "Try it",
-        "In Safari, open any page, tap Share, then Dump it. You should see “In the pantry ✓”. Open Mind Pantry and it shows up a moment later.")
+        para("Then tap the small blue ", h("b", {}, "circle with an arrow"), " at the end of the address to open more settings."),
+        see("rows for ", h("b", {}, "Method"), " (says GET) and ", h("b", {}, "Headers"), ".")),
+      step(8, "Switch it to POST",
+        para("Tap ", blue("GET"), " and pick ", h("b", {}, "POST"), "."),
+        see("a new ", h("b", {}, "Request Body"), " row below Headers. It only shows up after this step.")),
+      step(9, "Add the passcode header",
+        para("Tap ", h("b", {}, "Headers"), ", then ", h("b", {}, "Add new header"), "."),
+        para("In ", h("b", {}, "Key"), ", paste:"),
+        code("x-pantry-key", "Header name"),
+        para("Tap ", h("b", {}, "Value"), ", then tap the yellow ", blue("Text"), " in the row above the keyboard. Don't type the passcode here."),
+        see("x-pantry-key next to a yellow ", blue("Text"), " bubble.")),
+      step(10, "Fill in the form",
+        para("Tap ", h("b", {}, "Request Body"), " and pick ", h("b", {}, "Form"), ". Then tap ", h("b", {}, "Add new field"), " three times, choosing these:"),
+        h("div", { class: "fields" },
+          h("div", { class: "fh" }, h("span", {}, "Pick"), h("span", {}, "Key (type it)"), h("span", {}, "Value (tap, then pick)")),
+          h("div", {}, h("span", {}, "Text"), h("code", {}, "text"), blue("Shortcut Input")),
+          h("div", {}, h("span", {}, "Text"), h("code", {}, "url"), blue("URLs")),
+          h("div", {}, h("span", {}, "File"), h("code", {}, "file"), blue("Images"))),
+        para("Keys are all lowercase with no spaces.")),
+      step(11, "Show the check mark",
+        para("Search Actions for ", h("b", {}, "Show Notification"), " and tap it."),
+        para("Tap its “Hello World”, delete it, and pick ", blue("Contents of URL"), " from the row above the keyboard."),
+        para("Tap the ", h("b", {}, "‹"), " arrow at the top left to save.")),
+      step(12, "Try it",
+        para("In Safari, open any page, tap ", h("b", {}, "Share"), ", scroll down, and tap ", h("b", {}, "Dump it"), "."),
+        para("The first time, the iPhone asks if Dump it can connect to mind-pantry.netlify.app. Tap ", h("b", {}, "Always Allow"), ". If it asks about sharing items, also tap Always Allow."),
+        see("“In the pantry ✓”. Open Mind Pantry and it shows up a moment later."))
+    ),
+    h("div", { class: "label" }, "When it's done, it reads like this"),
+    h("div", { class: "card checklist" },
+      h("div", {}, "Receive ", blue("Images and 18 more"), " from ", blue("Share Sheet"), ". If there's no input: ", blue("Ask For"), " ", blue("Text")),
+      h("div", {}, h("b", {}, "Text: "), "your passcode"),
+      h("div", {}, "Get images from ", blue("Shortcut Input")),
+      h("div", {}, "Get URLs from ", blue("Shortcut Input")),
+      h("div", {}, "Get contents of ", blue(endpoint.replace(/^https?:\/\//, "")), h("br"),
+        h("span", { class: "small" }, "Method POST · Header x-pantry-key = Text · Form: text, url, file")),
+      h("div", {}, "Show notification ", blue("Contents of URL"))),
+    h("div", { class: "label" }, "If something goes wrong"),
+    h("div", { class: "card guide" },
+      fix("“The passcode in the Shortcut doesn't match”",
+        "Check the yellow Text box (step 2) for typos or extra spaces. Then check that the header value (step 9) is the yellow Text bubble, not typed words."),
+      fix("“Nothing to dump”",
+        "Check the form (step 10): text should be Shortcut Input and url should be URLs."),
+      fix("A page of code, or “not found”",
+        "Check the address in step 7. It must end in /api/inbox, and Method must be POST (step 8)."),
+      fix("“That file is too big”",
+        "Dump it takes files up to 5 MB. Long videos are usually too big. Share a link instead, or use the Photo button inside Mind Pantry."),
+      fix("Dump it isn't in the Share menu",
+        "Scroll to the very bottom of the Share menu, tap Edit Actions, and add Dump it to Favorites. Also check Show in Share Sheet is on (step 3)."),
+      fix("It said ✓ but nothing showed up",
+        "Open Mind Pantry with internet on and give it a few seconds. Things go to whichever phone opens Mind Pantry first, so close it on any test phone.")
     ),
     h("div", { class: "banner", style: "margin-top:16px" },
       h("b", {}, "Sharing it to someone else"),
-      "In Shortcuts, press and hold Dump it, tap Share, then Copy iCloud Link and text it to them. They tap the link, then Add Shortcut. Anything sent while testing lands on whichever phone opens Mind Pantry next.")
+      "They don't need to build anything. In Shortcuts, press and hold Dump it, tap Share, then Copy iCloud Link, and text it to them. They tap the link, then Add Shortcut. Your passcode comes with it, so only send it to people who use this pantry.")
   );
 }
 

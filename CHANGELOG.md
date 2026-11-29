@@ -6,6 +6,19 @@ older deploy). New features bump the middle number; fixes bump the last.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-11-28
+
+### Changed
+- Rewrote the "Dump it" Shortcut guide after a real build on an iPhone: 12 small steps in the order the Shortcuts
+  app actually allows (passcode Text first, since the ⓘ button stays gray on an empty shortcut).
+- Each step ends with "You should see:" so you can check your work as you go.
+- Calls out the actions that fill themselves in with the wrong variable, and how to fix them with Clear Variable.
+- Shows your own passcode with a Copy button, explains the variable bar above the keyboard, and notes that
+  Request Body only appears after switching to POST.
+- Added a "When it's done, it reads like this" checklist and an "If something goes wrong" section matched to
+  each error message.
+- Notes the "Always Allow" prompt on first use, and that people you share the Shortcut with don't build anything.
+
 ## [0.3.0] - 2026-11-28
 
 ### Added
