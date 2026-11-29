@@ -20,7 +20,10 @@ Rules:
   products, projects, occasions).
 - Summary: 1 or 2 plain sentences saying what this is and why it might matter later.
 - extracted_text: if there is a photo, screenshot or document, transcribe the important readable text in it
-  (recipes, lists, addresses, quotes, handwriting). Leave empty if there is none.
+  (recipes, lists, addresses, quotes, handwriting). For a video whose description contains a recipe or
+  instructions, put the ingredients and steps here, cleanly formatted. Leave empty if there is none.
+- If a link only shows a website's name and nothing about its content, say so briefly in the summary and
+  file it on the most likely shelf from any clues (picture, creator, words in the link).
 - todos: only real, specific actions the person might need to do ("Call the florist", "Buy cardamom").
   Include a due date in YYYY-MM-DD only when one is clearly stated. Usually this is an empty list.`;
 
@@ -59,8 +62,102 @@ function authorized(req) {
   return (req.headers.get("x-pantry-key") || "").trim() === pass.trim();
 }
 
+async function fetchWithTimeout(url, opts = {}, ms = 8000) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), ms);
+  try {
+    return await fetch(url, { ...opts, signal: ctrl.signal });
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+function youtubeId(u) {
+  try {
+    const url = new URL(u);
+    const host = url.hostname.replace(/^www\.|^m\./, "");
+    if (host === "youtu.be") return url.pathname.slice(1).split("/")[0] || null;
+    if (host.endsWith("youtube.com")) {
+      if (url.searchParams.get("v")) return url.searchParams.get("v");
+      const m = url.pathname.match(/^\/(shorts|embed|live)\/([\w-]{6,})/);
+      if (m) return m[2];
+    }
+  } catch {}
+  return null;
+}
+
+/**
+ * Video sites block page scraping, but they publish an official lookup (oEmbed) with the title,
+ * creator and thumbnail. For YouTube we also try to read the description, where recipes usually live.
+ */
+async function readVideo(url) {
+  const yt = youtubeId(url);
+  let endpoint = null;
+  let canonical = url;
+  if (yt) {
+    canonical = `https://www.youtube.com/watch?v=${yt}`;
+    endpoint = `https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(canonical)}`;
+  } else if (/(^|\.)tiktok\.com$/.test(new URL(url).hostname)) {
+    endpoint = `https://www.tiktok.com/oembed?url=${encodeURIComponent(url)}`;
+  } else if (/(^|\.)vimeo\.com$/.test(new URL(url).hostname)) {
+    endpoint = `https://vimeo.com/api/oembed.json?url=${encodeURIComponent(url)}`;
+  }
+  if (!endpoint) return null;
+  const out = { url, title: "", description: "", image: "", text: "", author: "", video: true };
+  try {
+    const res = await fetchWithTimeout(endpoint, {}, 6000);
+    if (res.ok) {
+      const o = await res.json();
+      out.title = o.title || "";
+      out.author = o.author_name || "";
+      out.image = o.thumbnail_url || "";
+      out.description = out.author ? `Video by ${out.author}` : "";
+    }
+  } catch {}
+  if (yt) {
+    if (!out.image) out.image = `https://i.ytimg.com/vi/${yt}/hqdefault.jpg`;
+    try {
+      const res = await fetchWithTimeout(canonical, {
+        headers: {
+          "accept-language": "en-US,en;q=0.9",
+          cookie: "CONSENT=YES+cb; SOCS=CAI",
+          "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+        },
+      }, 7000);
+      const html = await res.text();
+      const m = html.match(/"shortDescription":"((?:[^"\\]|\\.)*)"/);
+      if (m) {
+        const desc = JSON.parse(`"${m[1]}"`);
+        if (desc.trim()) out.text = desc.slice(0, 8000);
+      }
+      if (!out.title) {
+        const t = html.match(/<meta name="title" content="([^"]*)"/);
+        if (t) out.title = decode(t[1]);
+      }
+    } catch {}
+  }
+  return out.title || out.text ? out : null;
+}
+
+async function imageFromUrl(src) {
+  try {
+    const res = await fetchWithTimeout(src, {}, 5000);
+    const type = (res.headers.get("content-type") || "").split(";")[0];
+    if (!res.ok || !/^image\/(jpeg|png|webp|gif)$/.test(type)) return null;
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > 3.5 * 1024 * 1024) return null;
+    return { type: "image", source: { type: "base64", media_type: type, data: buf.toString("base64") } };
+  } catch {
+    return null;
+  }
+}
+
 /** Fetch a web page and pull out its title, description, preview image and readable text. */
 async function readLink(url) {
+  try {
+    const video = await readVideo(url);
+    if (video) return video;
+  } catch {}
   const out = { url, title: "", description: "", image: "", text: "" };
   try {
     const ctrl = new AbortController();
@@ -147,10 +244,17 @@ export default async (req) => {
       type: "text",
       text:
         `A link was saved: ${link.url}\n` +
-        (link.title ? `Page title: ${link.title}\n` : "") +
-        (link.description ? `Page description: ${link.description}\n` : "") +
-        (link.text ? `Page text (trimmed):\n${link.text}\n` : link.error ? "(The page couldn't be opened.)\n" : ""),
+        (link.video ? "It is a video. Name it after what the video is about (the dish, the project, the idea), not the website.\n" : "") +
+        (link.title ? `${link.video ? "Video" : "Page"} title: ${link.title}\n` : "") +
+        (link.author ? `Creator: ${link.author}\n` : "") +
+        (link.description ? `Description: ${link.description}\n` : "") +
+        (link.text ? `${link.video ? "Video description" : "Page text"} (trimmed):\n${link.text}\n` : link.error ? "(The page couldn't be opened.)\n" : ""),
     });
+    // A picture helps a lot for short videos and recipe posts.
+    if (link.image && !(body.image && body.image.data)) {
+      const pic = await imageFromUrl(link.image);
+      if (pic) parts.push(pic);
+    }
   }
   if (body.image && body.image.data) {
     parts.push({

@@ -1,6 +1,6 @@
 import { db } from "./db.js";
 
-const VERSION = "0.2.1";
+const VERSION = "0.2.2";
 
 // ---------- Small helpers ----------
 

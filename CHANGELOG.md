@@ -6,6 +6,14 @@ older deploy). New features bump the middle number; fixes bump the last.
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-11-28
+
+### Fixed
+- YouTube (including Shorts), TikTok and Vimeo links were saved as just "YouTube" because those sites block
+  page reading. They now use the sites' official lookup for the title, creator and thumbnail, and YouTube
+  descriptions are read when available, so recipes in the description get saved as text.
+- Claude now also looks at a link's preview picture when sorting, which helps a lot with short food videos.
+
 ## [0.2.1] - 2026-11-28
 
 ### Fixed
